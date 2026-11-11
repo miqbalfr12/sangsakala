@@ -39,9 +39,9 @@
         "vitest": "^3.0.0",
       },
     },
-    "packages/fespati-engine": {
-      "name": "@sangsakala/fespati-engine",
-      "version": "1.0.0",
+    "packages/engine": {
+      "name": "@sangsakala/engine",
+      "version": "1.0.1",
       "devDependencies": {
         "typescript": "^5.8.0",
         "vitest": "^3.0.0",
@@ -62,7 +62,7 @@
       "name": "@sangsakala/ui",
       "version": "1.0.0",
       "dependencies": {
-        "@sangsakala/fespati-engine": "workspace:*",
+        "@sangsakala/engine": "workspace:*",
         "@sangsakala/types": "workspace:*",
       },
       "devDependencies": {
@@ -238,7 +238,7 @@
 
     "@sangsakala/database": ["@sangsakala/database@workspace:packages/database"],
 
-    "@sangsakala/fespati-engine": ["@sangsakala/fespati-engine@workspace:packages/fespati-engine"],
+    "@sangsakala/engine": ["@sangsakala/engine@workspace:packages/engine"],
 
     "@sangsakala/types": ["@sangsakala/types@workspace:packages/types"],
 

@@ -1,4 +1,4 @@
-# Changelog — @sangsakala/fespati-engine
+# Changelog — @sangsakala/engine
 
 ## 1.0.1 (2026-11-11)
 

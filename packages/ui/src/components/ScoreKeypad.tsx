@@ -1,4 +1,4 @@
-import { targetFaceRegistry } from "@sangsakala/fespati-engine";
+import { targetFaceRegistry } from "@sangsakala/engine";
 import { TargetFaceType } from "@sangsakala/types";
 
 export interface RenderedKeypadButton {
@@ -11,7 +11,7 @@ export interface RenderedKeypadButton {
 
 /**
  * Menghasilkan konfigurasi tombol keypad yang siap di-render
- * berdasarkan jenis target face dari fespati-engine
+ * berdasarkan jenis target face dari @sangsakala/engine
  */
 export function getKeypadButtons(
   targetFaceType?: TargetFaceType | string | null

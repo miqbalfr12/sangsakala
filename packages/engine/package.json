@@ -1,7 +1,7 @@
 {
-  "name": "@sangsakala/fespati-engine",
+  "name": "@sangsakala/engine",
   "version": "1.0.1",
-  "description": "Zero-dependency pure TypeScript tournament scoring engine for FESPATI and traditional archery",
+  "description": "Zero-dependency pure TypeScript tournament scoring engine for Sangsakala (FESPATI, Jemparingan, Puta, Zhamby & Custom)",
   "author": "Kang Iqbal & Sangsakala Tech Team",
   "license": "UNLICENSED",
   "private": true,

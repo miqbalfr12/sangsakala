@@ -1,6 +1,6 @@
 /**
- * @sangsakala/fespati-engine
- * Zero-dependency pure TypeScript tournament scoring engine for FESPATI and traditional archery.
+ * @sangsakala/engine
+ * Zero-dependency pure TypeScript tournament scoring engine for Sangsakala (FESPATI, Traditional & Custom).
  *
  * (c) 2026 Sangsakala Ecosystem — Kang Iqbal & Tech Lead
  */

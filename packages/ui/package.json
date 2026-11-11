@@ -20,7 +20,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@sangsakala/fespati-engine": "workspace:*",
+    "@sangsakala/engine": "workspace:*",
     "@sangsakala/types": "workspace:*"
   },
   "peerDependencies": {

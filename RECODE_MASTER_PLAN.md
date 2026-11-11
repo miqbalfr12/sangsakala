@@ -36,7 +36,7 @@ Meskipun sistem telah 100% beralih ke PostgreSQL 16 SSOT dan Bun runtime, evolus
 
 ### 1.2 Tujuan Utama Recode
 - **Konsolidasi ke Turborepo Monorepo** dengan `bun workspaces` sebagai package manager dan build orchestrator tunggal.
-- **Ekstraksi Engine Murni `@sangsakala/fespati-engine`**: Seluruh aturan skor polimorfik, keypad, dan tie-breaker diisolasi menjadi pustaka murni TypeScript tanpa dependensi (*zero-dependency*), dapat dijalankan di Bun, Node, browser, maupun worker.
+- **Ekstraksi Engine Murni `@sangsakala/engine`**: Seluruh aturan skor polimorfik, keypad, dan tie-breaker diisolasi menjadi pustaka murni TypeScript tanpa dependensi (*zero-dependency*), dapat dijalankan di Bun, Node, browser, maupun worker. Mendukung 7 profil sasaran resmi (FESPATI, Jemparingan, Puta, Zhamby) dan profil kustom.
 - **Modernisasi Framework Standar Enterprise**:
   - Backend API: **Hono.js v4** berjalan di atas **Bun Engine** (menggantikan controller heterogen).
   - Frontend Applications: **Next.js 16 (v16.4.5, React 19, Tailwind CSS v4)**.
@@ -244,12 +244,28 @@ Sistem Sangsakala **TIDAK BOLEH** mengasumsikan aturan skor hanya untuk `RING_6`
      - Pemenang Juara 3: `"Juara 3 (Perunggu)"`
      - Yang kalah Juara 3: `"Peringkat 4"`
 
-### 🧩 4.4 Evaluasi Shoot-Off Lapangan & Kriteria Panah Terdekat
-- **Lokasi Kode Sumber**: [`sangsakala-api/src/routes/admin/shootoff.ts:70-170`](file:///home/sangsakala/sangsakala-api/src/routes/admin/shootoff.ts#L70-L170), [`sangsakala-api/src/lib/scoring.ts:380-430`](file:///home/sangsakala/sangsakala-api/src/lib/scoring.ts#L380-L430)
-- **Logika Lapangan**:
-  1. *Syarat Terjadinya Shoot-Off*: Shoot-off **HANYA** terjadi jika Total Poin DAN seluruh rincian panah pemecah seri (seperti `jmlPlus`, `jml6`, `jml5` pada `RING_6`) bernilai **identik sama**. Jika salah satu atlet unggul pada salah satu metrik anak panah, sistem **WAJIB** otomatis menetapkan pemenang tanpa shoot-off.
-  2. *Shoot-Off Satu Panah Terdekat (`shootoffClosest`)*: Jika kedua atlet menembakkan skor shoot-off yang sama (misal sama-sama bernilai `6` atau sama-sama `+`), wasit lapangan mengukur jarak fisik anak panah ke titik pusat (*center pinpoint*). Nilai input disimpan sebagai `shootoffClosest: 'A' | 'B'` dan menjadi penentu mutlak pemenang.
-  3. *Kunci Ranking Kualifikasi Manual*: Pada babak kualifikasi, jika terjadi seri pada batas cut-off kelolosan eliminasi (misal peringkat 32 dan 33 memiliki skor identik), admin menginput hasil shoot-off via `POST /admin/rankings/shootoff` yang mengunci urutan definitif pada tabel `rankings` (`isLocked = true`).
+### 🧩 4.4 Evaluasi Shoot-Off Lapangan & Kriteria Panah Terdekat (Penyelarasan Kanonikal Engine & UI)
+- **Lokasi Kode Sumber**: [`sangsakala-api/src/routes/admin/shootoff.ts:70-170`](file:///home/sangsakala/sangsakala-api/src/routes/admin/shootoff.ts#L70-L170), [`sangsakala-api/src/lib/scoring.ts:380-430`](file:///home/sangsakala/sangsakala-api/src/lib/scoring.ts#L380-L430), [`packages/engine/src/tie-breaker/shootoff.ts`](file:///home/sangsakala/sangsakala/packages/engine/src/tie-breaker/shootoff.ts), [`sangsakala-admin/app/gbt/components/ShootoffModal.tsx`](file:///home/sangsakala/sangsakala-admin/app/gbt/components/ShootoffModal.tsx)
+- **Logika Lapangan & Penyelarasan Sistem**:
+  1. *Syarat Terjadinya Shoot-Off*: Shoot-off **HANYA** terjadi jika Total Poin DAN seluruh rincian panah pemecah seri (seperti `jmlPlus`, `jml6`, `jml5` pada `RING_6`, atau `jml2`, `jml1` pada `BANDULAN`) bernilai **identik sama**. Jika salah satu atlet unggul pada salah satu metrik anak panah, sistem **WAJIB** otomatis menetapkan pemenang/peringkat tanpa shoot-off.
+  2. *Pembedaan Tiga Tahapan Shoot-Off*:
+     - **Kualifikasi (Multi-Peserta)**: Format kompetisi akumulasi rambahan seluruh peserta. Jika terjadi seri mutlak pada peringkat tertentu (misal peringkat 9..12), seluruh atlet yang seri masuk ke dalam satu grup Shoot-Off multi-peserta (`tiedGroups`). Wasit menginput skor 1 panah masing-masing atlet, dan sistem secara otomatis mengurutkan peringkat definitif menggunakan fungsi engine `resolveTiedGroupRankings()`.
+     - **Eliminasi (Multi-Peserta Cut-Off)**: Format kompetisi akumulasi rambahan sesi eliminasi (strukturnya sama persis dengan kualifikasi). Sering terjadi pada batas krusial kelolosan (misal perebutan tiket terakhir 16 besar atau 8 besar). Format Shoot-Off grup multi-peserta identik dengan kualifikasi dan disimpan ke tabel `rankings` dengan `tahap = "ELIMINASI"`.
+     - **Aduan / Bracket (Head-to-Head 1 vs 1)**: Format bagan turnamen gugur (1/8 Final, 1/4 Final, Semifinal, Bronze Match, dan Final). Terjadi jika skor match seri (misal skor set 5-5 atau total skor identik). Shoot-off berupa duel 1 panah antara Atlet A vs Atlet B. Pemenang ditentukan oleh skor panah tertinggi, atau jika sama ditentukan oleh *Closest to Center* (`shootoffClosest: 'A' | 'B'`). Pemenang otomatis maju (*auto-advance*) ke babak aduan berikutnya di bagan.
+  3. *Polimorfisme Nilai Panah Shoot-Off di 7 Target Face*:
+     - Nilai dan opsi panah shoot-off **WAJIB POLIMORFIK** mengikuti tipe sasaran dan dilarang keras di-hardcode ke Ring 6:
+       * **`RING_6`**: Opsi `0 (M)`, `1` s/d `6`, `+ (Center)`. Simbol `+` bernilai 6 poin dan memiliki prioritas pemecah seri di atas angka 6 biasa.
+       * **`RING_5`**: Opsi `0 (M)`, `1` s/d `5`, `+ (Center)`. Simbol `+` bernilai 5 poin dan memiliki prioritas pemecah seri di atas angka 5 biasa.
+       * **`MEGA_MENDUNG`**: Opsi `0 (M)`, `1` s/d `10`. Nilai tertinggi adalah 10 (tanpa simbol `+`).
+       * **`BANDULAN`**: Opsi `0 (M)`, `1 (Putih)`, `2 (Merah)`.
+       * **`RING_PUTA`**: Opsi `0 (M)`, `1 (Luar)`, `2 (Dalam)`.
+       * **`PUTA`**: Opsi `0 (M)`, `1 (Kena)`.
+       * **`ZHAMBY`**: Opsi `0 (M)`, `1`, `2`, `3`, `5`.
+     - Nilai dikonversi secara kanonikal melalui `parseNumericShootoff(raw, targetFaceType)` di `@sangsakala/engine`.
+  4. *Pembaruan Antarmuka Modal Admin (`apps/admin`)*:
+     - Menggantikan *hack* lokal angka `100` (`parseVal`) di modal lama dengan fungsi kanonikal engine.
+     - Pilihan dropdown input panah shoot-off otomatis beradaptasi sesuai `targetFaceType`.
+     - Menyediakan fitur *Auto-Assign Ranks* instan saat skor atau centang *Closest to Center* diubah, namun **tetap mempertahankan tombol intervensi manual (Manual Rank Swap)** untuk wasit lapangan jika terjadi diskualifikasi atau keputusan dewan wasit juri.
 
 ### 🧩 4.5 Verifikasi KTA & Toleransi Fuzzy Nama Atlet
 - **Lokasi Kode Sumber**: [`sangsakala-web/src/lib/kta.ts:40-140`](file:///home/sangsakala/sangsakala-web/src/lib/kta.ts#L40-L140), [`sangsakala-api/src/lib/kta-status.ts:1-60`](file:///home/sangsakala/sangsakala-api/src/lib/kta-status.ts#L1-L60)
@@ -353,7 +369,7 @@ sangsakala/                                    # Root Repository Monorepo
 │   ├── socket/                        # [Ex sangsakala-socket] Bun Engine Realtime Server (Port VPS: 3002)
 │   └── wabot/                         # [Ex sangsakala-wabot] WhatsApp Automation Gateway (Port: 3000)
 ├── packages/
-│   ├── fespati-engine/                # Zero-dependency Pure TypeScript Scoring Engine
+│   ├── engine/                        # [Ex fespati-engine] Zero-dependency Pure TypeScript Scoring Engine (@sangsakala/engine)
 │   │   ├── src/
 │   │   │   ├── target-faces/          # 7 Polimorfik Strategy (Ring 6, Ring 5, Mega Mendung, Bandulan, Ring Puta, Puta, Zhamby)
 │   │   │   ├── tie-breaker/           # Algoritma pemecah seri & evaluator shoot-off
@@ -383,23 +399,26 @@ sangsakala/                                    # Root Repository Monorepo
 └── README.md
 ```
 
-#### 📊 Matriks Alokasi Port Resmi (100% Identik: VPS Production & Local Dev)
+#### 📊 Matriks Alokasi Port Resmi & Port Pengujian Dev 735X
 
-Berdasarkan konfigurasi reverse proxy Nginx live di VPS (`/etc/nginx/sites-available/`) dan skrip start `package.json` produksi, seluruh lingkungan dev lokal disamakan persis 1:1 tanpa perbedaan port:
+Berdasarkan konfigurasi reverse proxy Nginx live di VPS (`/etc/nginx/sites-available/`) dan skrip start `package.json` produksi, port produksi tetap berjalan melayani turnamen. Untuk pengujian dev monorepo secara paralel (shadow testing) tanpa mematikan layanan live, dialokasikan blok port **`735X`**:
 
-| # | Service / App | Direktori Monorepo | Port Resmi (VPS & Local Dev) | Perintah Start (`package.json`) | Reverse Proxy Nginx & Live Domain | Runtime Engine |
-|:---:|:---|:---|:---:|:---|:---|:---|
-| **1** | `apps/wabot` | `apps/wabot` | **`3000`** | `node index.js` *(PORT=3000)* | `wabot.sangsakala.com` $\rightarrow$ `localhost:3000` | Node.js (Puppeteer) |
-| **2** | `apps/socket` | `apps/socket` | **`3002`** | `bun server.js` | `socket.sangsakala.com` $\rightarrow$ `localhost:3002` | Bun Engine |
-| **3** | `apps/web` | `apps/web` | **`3003`** | `next start -p 3003` | `sangsakala.com` $\rightarrow$ `localhost:3003` | Next.js 16 (Bun) |
-| **4** | `apps/viewer` | `apps/viewer` | **`3005`** | `next start -p 3005` | `score.sangsakala.com` / `*.sangsakala.com` $\rightarrow$ `localhost:3005` | Next.js 16 (Bun) |
-| **5** | `apps/api` | `apps/api` | **`4000`** | `bun src/index.ts` | `api.sangsakala.com` $\rightarrow$ `localhost:4000` | Bun Engine (Hono) |
-| **6** | `apps/admin` | `apps/admin` | **`4001`** | `next start -p 4001` | `admin.sangsakala.com` $\rightarrow$ `localhost:4001` | Next.js 16 (Bun) |
-| **7** | `apps/finance` | `apps/finance` | **`4002`** | `next start -p 4002` | `keuangan.sangsakala.com` $\rightarrow$ `localhost:4002` | Next.js 16 (Bun) |
-| **8** | `sangsakala-proxy` | *(standalone VPS)* | **`3080`** | `bun run server.js` | `proxy.sangsakala.com` $\rightarrow$ `localhost:3080` | Bun Engine |
+| # | Service / App | Direktori Monorepo | Port Produksi | Port Dev (735X) | Akses Langsung IP Dev | Subdomain Dev HTTPS (Nginx) | Runtime Engine |
+|:---:|:---|:---|:---:|:---:|---|---|:---|
+| **1** | `apps/api` | `apps/api` | **`4000`** | **`7350`** | `http://103.175.220.11:7350` | `https://dev-api.sangsakala.com` | Bun Engine (Hono) |
+| **2** | `apps/viewer` | `apps/viewer` | **`3005`** | **`7351`** | `http://103.175.220.11:7351` | `https://dev-score.sangsakala.com` | Next.js 16 (Bun) |
+| **3** | `apps/admin` | `apps/admin` | **`4001`** | **`7352`** | `http://103.175.220.11:7352` | `https://dev-admin.sangsakala.com` | Next.js 16 (Bun) |
+| **4** | `apps/web` | `apps/web` | **`3003`** | **`7353`** | `http://103.175.220.11:7353` | `https://dev.sangsakala.com` | Next.js 16 (Bun) |
+| **5** | `apps/socket` | `apps/socket` | **`3002`** | **`7354`** | `http://103.175.220.11:7354` | `https://dev-socket.sangsakala.com` | Bun Engine |
+| **6** | `apps/finance` | `apps/finance` | **`4002`** | **`7355`** | `http://103.175.220.11:7355` | `https://dev-keuangan.sangsakala.com` | Next.js 16 (Bun) |
+| **7** | `apps/wabot` | `apps/wabot` | **`3000`** | **`7356`** | `http://103.175.220.11:7356` | `https://dev-wabot.sangsakala.com` | Node.js (Puppeteer) |
+| **8** | `sangsakala-proxy` | *(standalone VPS)* | **`3080`** | — | — | `proxy.sangsakala.com` $\rightarrow$ `localhost:3080` | Bun Engine |
 
 > [!IMPORTANT]
-> **Zero Parity Difference Policy**: Seluruh alokasi port di laptop developer lokal dibuat 100% identik dengan server produksi VPS. Tidak ada lagi disparitas port dev vs prod, sehingga konfigurasi environment variables (`NEXT_PUBLIC_*`), CORS, dan integrasi antar-service dapat diuji di lokal tanpa penyesuaian ulang saat dideploy ke server.
+> **Dual Mode Testing Policy**:
+> 1. **Direct IP HTTP (`http://103.175.220.11:735X`)**: Untuk pengujian cepat backend REST API, curl, dan inspeksi JSON dari laptop/Postman.
+> 2. **Subdomain Dev HTTPS via Nginx (`https://dev-*.sangsakala.com`)**: Menggunakan wildcard SSL resmi agar browser laptop/HP mengizinkan akses kamera (HTML5 QR scanner di halaman runner/data-entry) dan fitur PWA tanpa blokir keamanan browser.
+> 3. **Zero Parity Difference Cutover**: Setelah seluruh pengujian di port 735X tuntas pada Sprint 8, cutover ke port produksi dilakukan mulus via switch Nginx tanpa downtime.
 
 ### 5.2 Konfigurasi Root Monorepo
 
@@ -488,18 +507,18 @@ Recode monorepo adalah perombakan arsitektur besar (*breaking architectural over
 
 #### 2. Versi Awal untuk Shared Packages Baru (`v1.0.0` Baseline)
 Seluruh paket shared core baru di bawah namespace `@sangsakala/*` memulai siklus rilisnya dari **`v1.0.0`**:
-- `@sangsakala/fespati-engine`: **`v1.0.0`**
+- `@sangsakala/engine`: **`v1.0.1`** (Diperbarui dari `fespati-engine` untuk universalitas sasaran)
 - `@sangsakala/types`: **`v1.0.0`**
-- `@sangsakala/db`: **`v1.0.0`**
+- `@sangsakala/database`: **`v1.0.0`**
+- `@sangsakala/auth`: **`v1.0.0`**
 - `@sangsakala/ui`: **`v1.0.0`**
-- `@sangsakala/api-client`: **`v1.0.0`**
 
 #### 3. Keunggulan Operasional Lapangan:
 1. **Isolasi Rilis Turnamen**: Perbaikan cepat pada styling keypad di `apps/viewer` (misal naik ke `v3.0.1`) **tidak memaksa** `apps/api` atau `apps/finance` ikut naik versi tanpa alasan.
-2. **Efek Domino Otomatis (*Smart Cascading Dependency Graph*)**: Jika ada perubahan rumus tie-breaker pada `@sangsakala/fespati-engine` dari `v1.0.0` $\rightarrow$ `v1.0.1`, Changesets secara otomatis mendeteksi seluruh consumer (`api`, `viewer`, `admin`) dan menawarkan bump versi terkoordinasi.
+2. **Efek Domino Otomatis (*Smart Cascading Dependency Graph*)**: Jika ada perubahan rumus tie-breaker pada `@sangsakala/engine` dari `v1.0.1` $\rightarrow$ `v1.0.2`, Changesets secara otomatis mendeteksi seluruh consumer (`api`, `viewer`, `admin`) dan menawarkan bump versi terkoordinasi.
 3. **Format Git Tag Rilis**: Ditandai per-package secara independen, contoh:
    - `viewer@3.0.1`
-   - `fespati-engine@1.0.1`
+   - `engine@1.0.1`
 
 #### 4. Cara Kerja Independent SemVer & Alur Kerja Rilis AI (`deploy.ps1` / `version.ps1`):
 - **Struktur Berkas Versi Terisolasi**:
@@ -507,11 +526,11 @@ Seluruh paket shared core baru di bawah namespace `@sangsakala/*` memulai siklus
   * `apps/api/package.json` $\rightarrow$ `"version": "3.0.0"` & `apps/api/CHANGELOG.md`
   * `apps/viewer/package.json` $\rightarrow$ `"version": "3.0.0"` & `apps/viewer/CHANGELOG.md`
   * `apps/admin/package.json` $\rightarrow$ `"version": "3.0.0"` & `apps/admin/CHANGELOG.md`
-  * `packages/fespati-engine/package.json` $\rightarrow$ `"version": "1.0.0"` & `packages/fespati-engine/CHANGELOG.md`
+  * `packages/engine/package.json` $\rightarrow$ `"version": "1.0.1"` & `packages/engine/CHANGELOG.md`
 - **Prinsip Independent Bumping**:
   Jika AI atau developer memperbaiki bug styling di `apps/viewer`, hanya versi `apps/viewer` yang dinaikkan (`v3.0.0` $\rightarrow$ `v3.0.1`), sedangkan `apps/api` dan `apps/finance` tetap di `v3.0.0`.
 - **Format Git Tag Scoped**:
-  Git tag dibuat dengan format namespace per-package: `viewer@3.0.1`, `api@3.0.1`, `fespati-engine@1.0.1`.
+  Git tag dibuat dengan format namespace per-package: `viewer@3.0.1`, `api@3.0.1`, `engine@1.0.1`.
 - **Wrapper Automasi Non-Interaktif untuk AI & Developer**:
   Developer dan Agen AI tetap menggunakan perintah baku yang sama tanpa perlu interaksi manual CLI:
   ```powershell
@@ -630,12 +649,12 @@ Menyatukan seluruh standar operasional kecerdasan buatan dari repositori lama me
 
 ## 6. Spesifikasi Shared Packages (@sangsakala/*)
 
-### 6.1 Package: `@sangsakala/fespati-engine`
-Package ini merupakan inti paling sakral dalam ekosistem Sangsakala. Dirancang dengan prinsip **Zero Dependencies** murni TypeScript, sehingga dapat di-import oleh backend API (Hono/Bun), frontend web/viewer (Next.js client-side), maupun background worker.
+### 6.1 Package: `@sangsakala/engine`
+Package ini merupakan inti paling sakral dalam ekosistem Sangsakala. Dirancang dengan prinsip **Zero Dependencies** murni TypeScript, sehingga dapat di-import oleh backend API (Hono/Bun), frontend web/viewer (Next.js client-side), maupun background worker. Mengakomodasi 7 target face panahan standar Indonesia & tradisional serta target kustom.
 
 #### Polimorfisme Target Face Strategy:
 ```typescript
-// packages/fespati-engine/src/target-faces/types.ts
+// packages/engine/src/target-faces/types.ts
 export type TargetFaceType =
   | "RING_6"
   | "RING_5"
@@ -780,6 +799,10 @@ Pustaka komponen visual dengan identitas **Tactical HUD / VALORANT Chamfer Aesth
   - SingleFlight in-flight query deduplication pada route live score viewer.
   - In-memory viewer micro-cache (TTL 3 detik).
   - Validasi magic bytes upload file & direct filesystem storage.
+  - **Koneksi Database Terisolasi**: Beroperasi di atas database terkloning baru `sangsakala_v3` (zero-downtime, database lama `sangsakala` aman 100%).
+  - **Manajemen Shoot-Off Terpadu**:
+    * `GET /admin/rankings/shootoffs/:categoryId`: Mendeteksi grup seri untuk Kualifikasi, Eliminasi (multi-peserta), dan match seri Aduan (1v1).
+    * `POST /admin/rankings/shootoff`: Menyimpan hasil panah shoot-off polimorfik, mengunci peringkat definitif via `@sangsakala/engine`, dan memajukan pemenang aduan ke babak berikutnya di bagan.
 - **Arsitektur Internal**:
   ```
   apps/api/src/
@@ -790,7 +813,7 @@ Pustaka komponen visual dengan identitas **Tactical HUD / VALORANT Chamfer Aesth
   ├── modules/
   │   ├── events/              # Manajemen tenant event
   │   ├── register/            # Pendaftaran atlet & KTA check
-  │   ├── scoring/             # Input rambahan, tie-breaker, shoot-off
+  │   ├── scoring/             # Input rambahan, tie-breaker, shoot-off polimorfik
   │   ├── aduan/               # Bracket generator, auto-advance, early finalize
   │   ├── gbt/                 # Alokasi gelombang & bantalan
   │   └── finance/             # 6-Role RBAC keuangan & jurnal
@@ -805,6 +828,9 @@ Pustaka komponen visual dengan identitas **Tactical HUD / VALORANT Chamfer Aesth
   - Halaman operasional data-entry (`/data-entry`): Keypad input skor panah per rambahan dengan mutex locking via socket.
   - Halaman command center rambahan (`/controller`): Kontrol buka/tutup rambahan dan stage lock.
   - Halaman dashboard atlet (`/dashboard`): E-Ticket, jadwal bantalan, riwayat skor, dan unduh sertifikat PDF.
+  - **Penyelarasan Polimorfik ScoreTable & HUD**:
+    * Render badge skor dan kolom pemecah seri (*Tie-Breaker*) secara polimorfik mengikuti 7 tipe sasaran FESPATI (memperbaiki bug multirepo lama yang me-render fallback Ring 6 pada Bandulan/Zhamby).
+    * Tampilan lencana Shoot-Off (`SO: 6*`, `SO: +`) pada baris peringkat atlet yang telah menyelesaikan shoot-off definitif.
 
 ### 7.3 `apps/admin` (Next.js 16 Command Center Panitia — Port: 4001)
 - **Runtime**: Next.js 16 App Router (Port: `4001` via `next dev -p 4001` / `next start -p 4001`).
@@ -815,6 +841,10 @@ Pustaka komponen visual dengan identitas **Tactical HUD / VALORANT Chamfer Aesth
   - Manajemen bagan aduan (`/bracket`): Visualisasi eliminasi bracket, aduan manual override, dan cetak bagan.
   - Audit & Rekap (`/recap`): Audit kelengkapan data pelajar (NISN/Wilayah), audit dewasa, deteksi free-pass.
   - Cetak massal (`/print`): Generator ID Card peserta/official dan sertifikat penghargaan.
+  - **Modernisasi & Dekomposisi `ShootoffModal`**:
+    * Pecah berkas raksasa 1.011 baris menjadi sub-komponen modular: `ShootoffGroupTable`, `ShootoffAduanCard`, `ShootoffPrintArea`.
+    * Integrasikan `@sangsakala/engine` (`resolveTiedGroupRankings` & `parseNumericShootoff`) untuk kalkulasi otomatis tanpa hack angka `100`.
+    * Pilihan opsi panah dinamis per sasaran + retensi tombol intervensi manual wasit (*Manual Rank Swap*).
 
 ### 7.4 `apps/web` (Next.js 16 Portal & Registrasi — Port: 3003)
 - **Runtime**: Next.js 16 App Router (Port: `3003` via `next dev -p 3003` / `next start -p 3003`).
@@ -954,7 +984,7 @@ export const idxScoreRecordsQuery = index("idx_score_records_query").on(
 
 Kunci dari keberhasilan *Zero Functional Regression* adalah keberadaan test suite otomatis yang menyeluruh sebelum fase migrasi UI dimulai.
 
-### 11.1 Matriks Uji Unit `@sangsakala/fespati-engine`
+### 11.1 Matriks Uji Unit `@sangsakala/engine`
 Vitest akan menguji 100% skenario ekstrem kalkulasi kompetisi:
 
 | Test Suite | Kasus Uji Ekstrem | Ekspektasi Hasil |
@@ -980,19 +1010,19 @@ Eksekusi recode dibagi ke dalam 8 sprint terstruktur dengan prinsip pengujian be
 ```
 [Sprint 0] Monorepo Skeleton & Tooling Setup
     │
-[Sprint 1] Ekstraksi Engine Murni (@sangsakala/fespati-engine) + 100% Vitest
+[Sprint 1] Ekstraksi Engine Murni (@sangsakala/engine) + 100% Vitest
     │
 [Sprint 2] Ekstraksi Schema & Types (@sangsakala/types) + Drizzle Kit
     │
-[Sprint 3] Rewrite apps/api (Hono.js + Bun Engine) & Parity Test vs Legacy API
+[Sprint 3] Rewrite apps/api (Hono.js + Bun Engine) & Parity Test vs Legacy API (Port Dev 7350)
     │
-[Sprint 4] Rewrite apps/socket (Bun Engine + Redis Lock)
+[Sprint 4] Rewrite apps/socket (Bun Engine + Redis Lock, Port Dev 7354)
     │
-[Sprint 5] Modernisasi apps/viewer (Next.js 16 Tactical HUD Live Score)
+[Sprint 5] Modernisasi apps/viewer (Next.js 16 Tactical HUD Live Score, Port Dev 7351)
     │
-[Sprint 6] Modernisasi apps/admin (Next.js 16 Command Center Modular)
+[Sprint 6] Modernisasi apps/admin (Next.js 16 Command Center Modular, Port Dev 7352)
     │
-[Sprint 7] Modernisasi apps/web, apps/finance & apps/wabot
+[Sprint 7] Modernisasi apps/web, apps/finance & apps/wabot (Port Dev 7353, 7355, 7356)
     │
 [Sprint 8] Shadow Run, Load Testing, Nginx Direct Cutover, & Go-Live
 ```
@@ -1007,8 +1037,8 @@ Eksekusi recode dibagi ke dalam 8 sprint terstruktur dengan prinsip pengujian be
 - **Harmonisasi AI Governance**: Satukan `AGENTS.md` kanonikal (menggabungkan protokol Kang Iqbal dari VPS dengan 6 Target Face FESPATI), bersihkan path Windows di `CLAUDE.md`, dan perbarui `.cursorrules`.
 - **Setup Security Boundary**: Konfigurasi ketat `.gitignore` root untuk mencegah bocornya `sangsakala.pem`, database dump `db_backups/`, runtime `logs/`, dan folder `archive/`.
 
-#### 🎯 SPRINT 1: Ekstraksi `@sangsakala/fespati-engine` & Test Parity (Hari 4-7)
-- Pindahkan seluruh logika skor, keypad, tie-breaker, bracket feeder, dan kategori ke `packages/fespati-engine`.
+#### 🎯 SPRINT 1: Ekstraksi `@sangsakala/engine` & Test Parity (Hari 4-7)
+- Pindahkan seluruh logika skor, keypad, tie-breaker, bracket feeder, dan kategori ke `packages/engine`.
 - Buat unit test komprehensif menggunakan Vitest hingga mencapai test coverage 100%.
 - *Kriteria Selesai*: Tidak ada satu pun rumus matematis atau tie-breaker yang meleset dari perilaku kode lama.
 
@@ -1018,34 +1048,60 @@ Eksekusi recode dibagi ke dalam 8 sprint terstruktur dengan prinsip pengujian be
 - Verifikasi kompatibilitas tipe data terhadap database produksi yang ada.
 
 #### ⚡ SPRINT 3: Rewrite `apps/api` (Hono.js di atas Bun Engine) (Hari 11-16)
-- Bangun ulang route handler menggunakan Hono.js v4.
-- Pasang middleware tenant context host sensing dan rate limiting.
-- Jalankan *Shadow Testing*: Replikasi request produksi ke API baru dan pastikan payload respons JSON 100% identik dengan API lama.
+- Bangun ulang route handler menggunakan Hono.js v4 di atas runtime native Bun.
+- Pasang middleware tenant context host sensing, auth guard (JWT + PIN), dan rate limiting.
+- **Isolasi Database & Zero Risk Production**:
+  * Database produksi `sangsakala` dilindungi dan tetap melayani sistem lama 100%.
+  * Buat database kloning baru `sangsakala_v3` via `createdb` dan `pg_dump | psql`.
+  * Jalankan DDL pembersihan skema (drop kolom legacy `spreadsheet_id`, `gas_synced`, `gas_sync_error`, dan drop tabel `gas_sync_log`) hanya pada `sangsakala_v3`.
+- **Integrasi Engine Shoot-Off Polimorfik**:
+  * Sambungkan route `GET /admin/rankings/shootoffs/:categoryId` dan `POST /admin/rankings/shootoff` langsung ke `@sangsakala/engine`.
+  * Tangani 2 skenario kanonikal: Shoot-off Multi-Peserta (`KUALIFIKASI` & `ELIMINASI`) via `resolveTiedGroupRankings()` dan Shoot-off Duel 1v1 (`ADUAN`) dengan pemenang definitif otomatis maju di bagan.
+- Jalankan *Shadow Testing* di port dev **`7350`**: Replikasi request produksi ke API baru dan pastikan payload respons JSON 100% identik dengan API lama. Akses via `http://103.175.220.11:7350` dan `https://dev-api.sangsakala.com`.
 
 #### 🔌 SPRINT 4: Rewrite `apps/socket` (Hari 17-19)
-- Migrasikan `sangsakala-socket` ke `apps/socket` dengan Bun Engine native.
+- Migrasikan `sangsakala-socket` ke `apps/socket` dengan Bun Engine native (Port dev: **`7354`**).
 - Bersihkan legacy deadcode peninggalan GAS dan konsolidasikan debounce broadcast 300ms.
 - Uji keandalan distributed mutex lock antrean skor dengan simulasi koneksi operator simultan.
 
 #### 🏹 SPRINT 5: Modernisasi `apps/viewer` (Next.js 16) (Hari 20-25)
-- Rekonstruksi Live Scoreboard, Runner Upload, dan Data-Entry Keypad menggunakan Next.js 16 App Router dan Tailwind CSS v4.
-- Integrasikan `@sangsakala/ui` untuk efek visual Tactical HUD Chamfer.
-- Uji coba responsivitas antarmuka di perangkat mobile runner lapangan.
+- Rekonstruksi Live Scoreboard, Runner Upload, dan Data-Entry Keypad menggunakan Next.js 16 App Router dan Tailwind CSS v4 (Port dev: **`7351`**).
+- Integrasikan `@sangsakala/ui` untuk efek visual Tactical HUD Chamfer dan komponen adaptive `ScoreKeypad`.
+- **Penyelarasan Polimorfik ScoreTable**:
+  * Modifikasi perenderan kolom klasemen dan lencana pemecah seri agar dinamis mengikuti 7 target face (memperbaiki hardcoded Ring 6 badge pada Bandulan/Zhamby).
+  * Tampilkan indikator status Shoot-Off definitif (`SO: 6*` atau `SO: +`) pada klasemen dan scorecard atlet.
+- Uji coba responsivitas antarmuka di perangkat mobile runner lapangan via `https://dev-score.sangsakala.com`.
 
 #### 🛡️ SPRINT 6: Modernisasi `apps/admin` (Next.js 16) (Hari 26-32)
-- Dekomposisi 10 berkas raksasa di admin sesuai blueprint modularisasi.
+- Dekomposisi 10 berkas raksasa di admin sesuai blueprint modularisasi (Port dev: **`7352`**).
+- **Rombak Total & Dekomposisi `ShootoffModal.tsx`**:
+  * Pecah berkas 1.011 baris menjadi 3 sub-komponen: `ShootoffGroupTable` (Kualifikasi & Eliminasi), `ShootoffAduanCard` (Bagan 1v1), dan `ShootoffPrintArea` (Formulir Berita Acara Cetak).
+  * Hapus *hack* `parseVal` (angka 100), ganti dengan fungsi kanonikal `@sangsakala/engine` (`resolveTiedGroupRankings`).
+  * Tampilkan dropdown panah shoot-off dinamis polimorfik per `targetFaceType`.
+  * Auto-assign ranking definitif dengan tetap mempertahankan tombol manual swap rank wasit.
 - Implementasikan virtual scrolling pada tabel peserta ribuan baris.
 - Validasi fungsi cetak massal sertifikat dan ID card.
 
 #### 🌐 SPRINT 7: Modernisasi `apps/web`, `apps/finance` & `apps/wabot` (Hari 33-38)
-- Perbarui alur registrasi multi-step di web portal.
-- Hubungkan 6-role RBAC di portal finansial.
-- Validasi gateway WhatsApp untuk pengiriman tiket dan pengumuman pertandingan.
+- Perbarui alur registrasi multi-step di web portal (`apps/web` port dev: **`7353`**).
+- Hubungkan 6-role RBAC di portal finansial (`apps/finance` port dev: **`7355`**).
+- Validasi gateway WhatsApp untuk pengiriman tiket dan pengumuman pertandingan (`apps/wabot` port dev: **`7356`**).
 
 #### 🏁 SPRINT 8: Shadow Run, Load Testing & Cutover (Hari 39-42)
 - Jalankan simulasi turnamen tiruan (*mock tournament test*) dari babak kualifikasi hingga podium juara.
 - Uji beban (*stress test*) simulasi 2.000 concurrent user me-refresh live score viewer.
-- Lakukan migrasi Nginx reverse proxy ke port monorepo baru tanpa downtime.
+- Lakukan migrasi Nginx reverse proxy dari port dev 735X ke port produksi tanpa downtime.
+
+### 12.2 Living Alignment Log (Matriks Penyelarasan Lintas Sprint & Aplikasi)
+Setiap kali terjadi penyesuaian regulasi, perbaikan bug di shared packages, atau keputusan arsitektur baru saat diskusi bersama Kang Iqbal, dampaknya wajib dicatat di tabel matriks berikut sebelum sprint terkait dimulai:
+
+| Tanggal | Area Penyesuaian | Asal Temuan | Dampak pada Shared Package | Dampak pada `apps/*` | Status Plan |
+|:---|:---|:---|:---|:---|:---:|
+| **11 Nov 2026** | **Universal Engine Rebranding (`@sangsakala/engine`)** | Usulan Arsitektur Kang Iqbal | Rename `packages/fespati-engine` $\rightarrow$ `packages/engine` (`@sangsakala/engine` v1.0.1) | Seluruh consumer (`api`, `ui`, `viewer`, `admin`) mengonsumsi engine universal Sangsakala. | ✅ Aligned |
+| **11 Nov 2026** | **Shootoff Polimorfik Inner Ten (+)** | Review Sprint 1 & Diskusi Kang Iqbal | `@sangsakala/engine` bump v1.0.1 (`parseNumericShootoff` & `resolveTiedGroupRankings` dinamis per target face) | • `apps/api` (Sprint 3): Endpoint SO konsumsi engine.<br>• `apps/viewer` (Sprint 5): ScoreTable dinamis 7 sasaran.<br>• `apps/admin` (Sprint 6): Rombak modal SO tanpa hack 100. | ✅ Aligned |
+| **11 Nov 2026** | **Shootoff Kualifikasi vs Eliminasi vs Aduan** | Diskusi Regulasi FESPATI bersama Kang Iqbal | Engine membedakan `GroupShootoffInput` (multi-peserta) vs `DuelShootoffInput` (1v1) | • `apps/api` (Sprint 3): Route SO dukung kedua payload.<br>• `apps/admin` (Sprint 6): Tab Kualifikasi & Eliminasi pakai grouped table, Tab Aduan pakai match cards. | ✅ Aligned |
+| **11 Nov 2026** | **Alokasi Port Dev 735X & Dual Mode Testing** | Mandat Pengujian VPS Kang Iqbal | Konfigurasi port dev `7350` s/d `7356` | • Direct IP HTTP (`http://103.175.220.11:735X`) untuk curl/API.<br>• Nginx dev HTTPS (`https://dev-*.sangsakala.com`) untuk kamera QR/PWA. | ✅ Aligned |
+| **11 Nov 2026** | **Isolasi Database & Zero Risk Production** | Mandat Keamanan DB Kang Iqbal | `@sangsakala/database` pointing ke env `DATABASE_URL` (nama db: `sangsakala_v3`) | • Database live `sangsakala` steril 100% tanpa disentuh.<br>• Kloning instan ke `sangsakala_v3` sebelum Sprint 3.<br>• Pembersihan skema GAS hanya di `sangsakala_v3`. | ✅ Aligned |
 
 ---
 
@@ -1053,7 +1109,7 @@ Eksekusi recode dibagi ke dalam 8 sprint terstruktur dengan prinsip pengujian be
 
 Dokumen **RECODE MASTER PLAN** ini mendefinisikan peta jalan yang presisi, defensif, dan menyeluruh untuk merevolusi seluruh ekosistem Sangsakala menjadi arsitektur monorepo kelas enterprise.
 
-Dengan mematuhi prinsip *"Refactor by Extraction, NOT Reinvention"*, mengunci baseline commit snapshot per **Rabu, 11 November 2026 (WIB)**, serta mengisolasi logika kompetisi ke dalam `@sangsakala/fespati-engine`, Kang Iqbal dan tim insinyur dijamin dapat melakukan recode secara percaya diri tanpa resiko regresi fungsional sedikit pun di lapangan turnamen.
+Dengan mematuhi prinsip *"Refactor by Extraction, NOT Reinvention"*, mengunci baseline commit snapshot per **Rabu, 11 November 2026 (WIB)**, serta mengisolasi logika kompetisi ke dalam `@sangsakala/engine`, Kang Iqbal dan tim insinyur dijamin dapat melakukan recode secara percaya diri tanpa resiko regresi fungsional sedikit pun di lapangan turnamen.
 
 Langkah berikutnya:
 1. Kang Iqbal melakukan review dan menandatangani persetujuan dokumen ini.
