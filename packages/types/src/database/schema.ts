@@ -42,8 +42,6 @@ export const eventCategories = pgTable("event_categories", {
     .notNull(),
   slug: text("slug").notNull(), // "u9-pa", "dewasa-pi"
   name: text("name").notNull(), // "U9 Putra", "Dewasa Putri"
-  /** @deprecated Sisa migrasi GAS v1. Sistem Gen-2 100% PostgreSQL 16 SSOT */
-  spreadsheetId: text("spreadsheet_id"),
 
   // Konfigurasi Lapangan (G-BT)
   startGelombang: integer("start_gelombang").notNull().default(1),
@@ -253,8 +251,6 @@ export const scoreQueue = pgTable("score_queue", {
   jml2: integer("jml2").default(0),
   jml1: integer("jml1").default(0),
   totalRambahan: integer("total_rambahan").default(0),
-  gasSynced: boolean("gas_synced").default(false),
-  gasSyncError: text("gas_sync_error"),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   completedAt: timestamp("completed_at", { withTimezone: true }),
 });
@@ -398,20 +394,6 @@ export const generatedDocuments = pgTable("generated_documents", {
   driveUrl: text("drive_url"),
   generatedBy: text("generated_by"),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
-});
-
-// ==========================================
-// 11. GAS SYNC LOG (Sinkronisasi Backup Google)
-// ==========================================
-export const gasSyncLog = pgTable("gas_sync_log", {
-  id: uuid("id").defaultRandom().primaryKey(),
-  action: text("action").notNull(), // "runner-upload" | "input-score" | "absen" | "validate-payment"
-  payload: jsonb("payload").notNull(),
-  status: text("status").notNull().default("PENDING"), // PENDING | DONE | FAILED
-  retryCount: integer("retry_count").notNull().default(0),
-  errorMsg: text("error_msg"),
-  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
-  lastTried: timestamp("last_tried", { withTimezone: true }),
 });
 
 // ==========================================

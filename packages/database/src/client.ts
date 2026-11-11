@@ -29,7 +29,7 @@ export function createDatabaseClient(
   const url =
     connectionString ||
     process.env.DATABASE_URL ||
-    "postgresql://postgres:postgres@localhost:5432/sangsakala";
+    "postgresql://sangsakala:sangsakala2026@localhost:5432/sangsakala_v3";
 
   const client = postgres(url, {
     max: options.max ?? DEFAULT_POOL_CONFIG.max,
@@ -43,7 +43,8 @@ export function createDatabaseClient(
 
 // Default global singleton client untuk aplikasi server (Bun Engine API / Socket)
 const defaultUrl =
-  process.env.DATABASE_URL || "postgresql://postgres:postgres@localhost:5432/sangsakala";
+  process.env.DATABASE_URL ||
+  "postgresql://sangsakala:sangsakala2026@localhost:5432/sangsakala_v3";
 
 export const queryClient = postgres(defaultUrl, {
   max: DEFAULT_POOL_CONFIG.max,

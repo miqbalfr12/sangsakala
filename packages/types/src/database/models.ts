@@ -41,10 +41,6 @@ export type NewAduanMatch = InferInsertModel<typeof schema.aduanMatches>;
 export type GeneratedDocument = InferSelectModel<typeof schema.generatedDocuments>;
 export type NewGeneratedDocument = InferInsertModel<typeof schema.generatedDocuments>;
 
-// 11. Legacy GAS Sync Log (Archive)
-export type GasSyncLog = InferSelectModel<typeof schema.gasSyncLog>;
-export type NewGasSyncLog = InferInsertModel<typeof schema.gasSyncLog>;
-
 // 12. Activity Logs
 export type ActivityLog = InferSelectModel<typeof schema.activityLogs>;
 export type NewActivityLog = InferInsertModel<typeof schema.activityLogs>;
