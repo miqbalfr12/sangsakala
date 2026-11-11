@@ -1,29 +1,31 @@
-<#
+﻿<#
 .SYNOPSIS
-    Script Manajemen Semantic Versioning (SemVer 2.0.0) Ekosistem Sangsakala & Sinkronisasi VPS
+    Script Manajemen Semantic Versioning (SemVer 2.0.0) Sangsakala Monorepo
 .DESCRIPTION
-    Mengelola audit versi lokal vs VPS, kalkulasi bump (patch/minor/major), sinkronisasi package.json,
-    pencatatan CHANGELOG.md, serta sinkronisasi otomatis dari remote/VPS ke lokal saat ada hotfix darurat.
+    Audit versi lokal (dari apps/*/package.json) vs VPS production, kalkulasi bump,
+    sinkronisasi package.json, pencatatan CHANGELOG.md, dan sinkronisasi dari remote
+    saat ada hotfix darurat di VPS.
 
 .PARAMETER Action
-    Aksi yang akan dijalankan: status | sync | bump | tag-baseline
+    Aksi: status | sync | bump | tag-baseline
 .PARAMETER Target
-    Target sub-project: web | score | admin | api | socket | wabot | all
+    App target: web | viewer | admin | api | socket | finance | wabot | all
 .PARAMETER BumpType
-    Tipe kenaikan versi: patch | minor | major
+    Tipe kenaikan: patch | minor | major
 .PARAMETER Message
-    Catatan rilis singkat untuk commit, tag, dan CHANGELOG
+    Catatan rilis untuk commit, tag, dan CHANGELOG
 .PARAMETER Push
-    Switch untuk langsung push commit dan git tags ke origin GitHub
+    Langsung push commit & tags ke GitHub setelah bump
 .PARAMETER SkipVPS
     Lewati pengecekan live VPS (hanya audit lokal)
 
 .EXAMPLE
     .\version.ps1 status
+    .\version.ps1 status -SkipVPS
     .\version.ps1 sync
-    .\version.ps1 tag-baseline
     .\version.ps1 bump api patch -Message "fix SingleFlight lock edge-case"
     .\version.ps1 bump web minor -Message "tambah modul unduh sertifikat PDF" -Push
+    .\version.ps1 tag-baseline
 #>
 
 [CmdletBinding()]
@@ -46,378 +48,291 @@ param(
     [switch]$SkipVPS
 )
 
-$SSH_KEY = "D:\Baelz\Unduhan\Fespati Stuff\Sangsakala\sangsakala.pem"
-$VPS_USER = "sangsakala"
-$VPS_HOST = "103.175.220.11"
-$API_VERSIONS_URL = "https://api.sangsakala.com/versions"
+# ============================================================
+# KONFIGURASI DINAMIS
+# ============================================================
 
-$Projects = [ordered]@{
-    "web" = @{
-        Name      = "sangsakala-web"
-        LocalPath = "sangsakala-web"
-        Branch    = "main"
-        Repo      = "miqbalfr12/sangsakala-web"
-    }
-    "score" = @{
-        Name      = "score-viewer"
-        LocalPath = "score-viewer"
-        Branch    = "master"
-        Repo      = "miqbalfr12/score-viewer-sangsakala"
-    }
-    "admin" = @{
-        Name      = "sangsakala-admin"
-        LocalPath = "sangsakala-admin"
-        Branch    = "master"
-        Repo      = "miqbalfr12/sangsakala-admin"
-    }
-    "api" = @{
-        Name      = "sangsakala-api"
-        LocalPath = "sangsakala-api"
-        Branch    = "master"
-        Repo      = "miqbalfr12/sangsakala-api"
-    }
-    "socket" = @{
-        Name      = "sangsakala-socket"
-        LocalPath = "sangsakala-socket"
-        Branch    = "master"
-        Repo      = "miqbalfr12/sangsakala-socket"
-    }
-    "wabot" = @{
-        Name      = "sangsakala-wabot"
-        LocalPath = "sangsakala-wabot"
-        Branch    = "master"
-        Repo      = "miqbalfr12/sangsakala-wabot"
-    }
-    "finance" = @{
-        Name      = "sangsakala-finance"
-        LocalPath = "sangsakala-finance"
-        Branch    = "master"
-        Repo      = "miqbalfr12/sangsakala-finance"
-    }
-}
+# Root monorepo = 2 level di atas scripts/local/
+$MONOREPO_ROOT = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 
-function Get-SemVerParts([string]$v) {
-    if (-not $v) { return $null }
-    $clean = $v.Trim().TrimStart('v')
-    if ($clean -match '^(\d+)\.(\d+)\.(\d+)$') {
-        return @{
-            Major = [int]$matches[1]
-            Minor = [int]$matches[2]
-            Patch = [int]$matches[3]
-            Clean = $clean
+function Find-SshKey {
+    $envFile = Join-Path $MONOREPO_ROOT ".env.deploy"
+    if (Test-Path $envFile) {
+        $envContent = Get-Content $envFile -Raw
+        if ($envContent -match '(?m)^SSH_KEY\s*=\s*(.+)$') {
+            $keyFromEnv = $Matches[1].Trim().Trim('"').Trim("'")
+            if (Test-Path $keyFromEnv) { return $keyFromEnv }
         }
+    }
+
+    $candidates = @(
+        (Join-Path $MONOREPO_ROOT "sangsakala.pem"),
+        (Join-Path (Split-Path $MONOREPO_ROOT) "sangsakala.pem"),
+        "D:\Baelz\Unduhan\Fespati Stuff\Sangsakala\sangsakala.pem",
+        (Join-Path $HOME ".ssh\sangsakala.pem"),
+        (Join-Path $HOME ".ssh\id_rsa")
+    )
+    foreach ($path in $candidates) {
+        if (Test-Path $path) { return $path }
     }
     return $null
 }
 
-function Calculate-Bump([string]$currentVer, [string]$type) {
-    $parts = Get-SemVerParts $currentVer
-    if (-not $parts) {
-        throw "Versi saat ini '$currentVer' tidak valid SemVer (format harus X.Y.Z)!"
-    }
-    switch ($type.ToLower()) {
-        "major" { return "$($parts.Major + 1).0.0" }
-        "minor" { return "$($parts.Major).$($parts.Minor + 1).0" }
-        "patch" { return "$($parts.Major).$($parts.Minor).$($parts.Patch + 1)" }
-        default { throw "BumpType '$type' tidak dikenal!" }
+$SSH_KEY          = Find-SshKey
+$VPS_USER         = "sangsakala"
+$VPS_HOST         = "103.175.220.11"
+$API_VERSIONS_URL = "https://api.sangsakala.com/versions"
+
+# Override dari .env.deploy
+$envFile = Join-Path $MONOREPO_ROOT ".env.deploy"
+if (Test-Path $envFile) {
+    Get-Content $envFile | ForEach-Object {
+        if ($_ -match '^\s*([^#][^=]+?)\s*=\s*(.+?)\s*$') {
+            $key = $Matches[1].Trim()
+            $val = $Matches[2].Trim().Trim('"').Trim("'")
+            switch ($key) {
+                "VPS_USER"            { $VPS_USER = $val }
+                "VPS_HOST"            { $VPS_HOST = $val }
+                "API_VERSIONS_URL"    { $API_VERSIONS_URL = $val }
+            }
+        }
     }
 }
 
-function Get-VPSStatus {
-    # 1. Coba via SSH (Audit mendalam dari /home/sangsakala/version.sh json)
-    if (Test-Path $SSH_KEY) {
+# ============================================================
+# DEFINISI APP MONOREPO
+# ============================================================
+
+$Apps = [ordered]@{
+    "web"     = @{ Name = "@sangsakala/web";     AppDir = "apps/web";     VpsKey = "web";     Baseline = "3.0.0" }
+    "viewer"  = @{ Name = "@sangsakala/viewer";  AppDir = "apps/viewer";  VpsKey = "viewer";  Baseline = "3.0.0" }
+    "admin"   = @{ Name = "@sangsakala/admin";   AppDir = "apps/admin";   VpsKey = "admin";   Baseline = "3.0.0" }
+    "api"     = @{ Name = "@sangsakala/api";     AppDir = "apps/api";     VpsKey = "api";     Baseline = "3.0.0" }
+    "socket"  = @{ Name = "@sangsakala/socket";  AppDir = "apps/socket";  VpsKey = "socket";  Baseline = "3.0.0" }
+    "finance" = @{ Name = "@sangsakala/finance"; AppDir = "apps/finance"; VpsKey = "finance"; Baseline = "3.0.0" }
+    "wabot"   = @{ Name = "@sangsakala/wabot";   AppDir = "apps/wabot";   VpsKey = "wabot";   Baseline = "3.0.0" }
+}
+
+# ============================================================
+# HELPER FUNCTIONS
+# ============================================================
+
+function Get-LocalVersion {
+    param([string]$AppDir)
+    $pkgPath = Join-Path $MONOREPO_ROOT "$AppDir\package.json"
+    if (-not (Test-Path $pkgPath)) { return $null }
+    $pkg = Get-Content $pkgPath -Raw | ConvertFrom-Json
+    return $pkg.version
+}
+
+function Set-LocalVersion {
+    param([string]$AppDir, [string]$NewVersion)
+    $pkgPath = Join-Path $MONOREPO_ROOT "$AppDir\package.json"
+    if (-not (Test-Path $pkgPath)) {
+        Write-Host "[WARN] $pkgPath tidak ditemukan" -ForegroundColor DarkYellow
+        return
+    }
+    $content = Get-Content $pkgPath -Raw
+    $updated = $content -replace '"version"\s*:\s*"[^"]*"', """version"": ""$NewVersion"""
+    Set-Content -Path $pkgPath -Value $updated -NoNewline
+}
+
+function Get-BumpedVersion {
+    param([string]$Current, [string]$BumpType)
+    $parts = $Current -split '\.'
+    $major = [int]$parts[0]; $minor = [int]$parts[1]; $patch = [int]$parts[2]
+    switch ($BumpType) {
+        "major" { return "$($major+1).0.0" }
+        "minor" { return "$major.$($minor+1).0" }
+        "patch" { return "$major.$minor.$($patch+1)" }
+    }
+    return $Current
+}
+
+function Get-VpsVersions {
+    # Coba API /versions
+    try {
+        $resp = Invoke-RestMethod -Uri $API_VERSIONS_URL -TimeoutSec 8
+        return $resp
+    } catch {}
+
+    # Fallback: SSH version.sh json
+    if ($SSH_KEY -and (Test-Path $SSH_KEY)) {
         try {
-            $raw = & ssh -i $SSH_KEY -o StrictHostKeyChecking=no -o ConnectTimeout=4 -o BatchMode=yes "${VPS_USER}@${VPS_HOST}" "bash /home/sangsakala/version.sh json" 2>$null
-            if ($raw) {
-                $text = ($raw -join "`n").Trim()
-                if ($text.StartsWith("{") -and $text.EndsWith("}")) {
-                    return ($text | ConvertFrom-Json)
-                }
-            }
+            $jsonStr = ssh -i $SSH_KEY -o StrictHostKeyChecking=no -o ConnectTimeout=8 `
+                "${VPS_USER}@${VPS_HOST}" "/home/sangsakala/sangsakala/scripts/vps/version.sh json" 2>$null
+            if ($jsonStr) { return ($jsonStr | ConvertFrom-Json) }
         } catch {}
     }
 
-    # 2. Fallback via HTTP REST API
-    try {
-        $res = Invoke-RestMethod -Uri $API_VERSIONS_URL -TimeoutSec 3 -ErrorAction SilentlyContinue
-        if ($res.success -and $res.versions) {
-            return $res.versions
-        }
-    } catch {}
-
     return $null
 }
 
-function Show-Status {
-    $vpsData = if (-not $SkipVPS) { Get-VPSStatus } else { $null }
-    $vpsOnline = ($null -ne $vpsData)
+function Compare-Versions {
+    param([string]$Local, [string]$Vps)
+    if (-not $Local) { return "LOCAL_MISSING" }
+    if (-not $Vps)   { return "VPS_UNKNOWN" }
+    $l = [Version]$Local
+    $v = [Version]$Vps
+    if ($l -gt $v)  { return "AHEAD" }
+    if ($l -lt $v)  { return "BEHIND" }
+    return "SYNC"
+}
 
-    $title = if ($vpsOnline) {
-        "`n=== [STATUS SEMANTIC VERSIONING SANGSAKALA (LOCAL vs VPS PRODUCTION)] ==="
-    } else {
-        "`n=== [STATUS SEMANTIC VERSIONING SANGSAKALA (v2.x SSOT - LOCAL ONLY)] ==="
-    }
-    Write-Host $title -ForegroundColor Cyan
+# ============================================================
+# ACTION: STATUS
+# ============================================================
 
-    $rows = [System.Collections.Generic.List[PSCustomObject]]::new()
-    $behindCount = 0
-    $aheadCount = 0
-
-    foreach ($k in $Projects.Keys) {
-        $p = $Projects[$k]
-        $local = $p.LocalPath
-        $pkgPath = Join-Path $local "package.json"
-        $clPath = Join-Path $local "CHANGELOG.md"
-
-        $pkgVer = "N/A"
-        if (Test-Path $pkgPath) {
-            try {
-                $json = Get-Content $pkgPath -Raw | ConvertFrom-Json
-                if ($json.version) { $pkgVer = "v$($json.version)" }
-            } catch {
-                $pkgVer = "ERROR"
-            }
-        }
-
-        $latestTag = "none"
-        $gitStatus = "clean"
-        if (Test-Path (Join-Path $local ".git")) {
-            $tags = git -C $local tag --sort=-creatordate -l "v*"
-            if ($tags) {
-                $latestTag = ($tags -split "`r?`n")[0]
-            }
-            $diff = git -C $local status --porcelain
-            if ($diff) {
-                $gitStatus = "dirty (modified)"
-            }
-        }
-
-        $hasChangelog = if (Test-Path $clPath) { "Yes" } else { "No" }
-
-        $vpsVer = "N/A"
-        $vpsPm2 = "N/A"
-        $syncStatus = "LOCAL ONLY"
-
-        if ($vpsOnline -and $vpsData.$k) {
-            $vpsVer = $vpsData.$k.version
-            if ($vpsData.$k.pm2) {
-                $vpsPm2 = $vpsData.$k.pm2
-            }
-
-            if ($pkgVer -eq $vpsVer) {
-                $syncStatus = "SYNC"
-            } elseif ($pkgVer -ne "N/A" -and $vpsVer -ne "N/A") {
-                $lParts = Get-SemVerParts $pkgVer
-                $vParts = Get-SemVerParts $vpsVer
-                if ($lParts -and $vParts) {
-                    $lVal = ($lParts.Major * 10000) + ($lParts.Minor * 100) + $lParts.Patch
-                    $vVal = ($vParts.Major * 10000) + ($vParts.Minor * 100) + $vParts.Patch
-                    if ($lVal -gt $vVal) {
-                        $syncStatus = "AHEAD (Need Deploy)"
-                        $aheadCount++
-                    } elseif ($lVal -lt $vVal) {
-                        $syncStatus = "BEHIND (Need Pull!)"
-                        $behindCount++
-                    } else {
-                        $syncStatus = "MISMATCH"
-                    }
-                } else {
-                    $syncStatus = "DIFF"
-                }
-            }
-        }
-
-        if ($vpsOnline) {
-            $rows.Add([PSCustomObject]@{
-                Key        = $k
-                Project    = $p.Name
-                Branch     = $p.Branch
-                LocalVer   = $pkgVer
-                VpsVer     = $vpsVer
-                LatestTag  = $latestTag
-                Sync       = $syncStatus
-                GitStatus  = $gitStatus
-                VPS_PM2    = $vpsPm2
-            })
-        } else {
-            $rows.Add([PSCustomObject]@{
-                Key        = $k
-                Project    = $p.Name
-                Branch     = $p.Branch
-                Version    = $pkgVer
-                LatestTag  = $latestTag
-                GitStatus  = $gitStatus
-                Changelog  = $hasChangelog
-            })
-        }
-    }
-
-    $rows | Format-Table -AutoSize
+function Invoke-Status {
     Write-Host ""
+    Write-Host "============================================================" -ForegroundColor Cyan
+    Write-Host "  Sangsakala Monorepo — Version Matrix" -ForegroundColor Cyan
+    Write-Host "  Root: $MONOREPO_ROOT" -ForegroundColor DarkGray
+    Write-Host "============================================================" -ForegroundColor Cyan
 
-    if ($behindCount -gt 0) {
-        Write-Host "[PERINGATAN] Terdapat $behindCount subproject dengan versi lokal tertinggal (BEHIND) dari VPS!" -ForegroundColor Red
-        Write-Host "Jalankan '.\version.ps1 sync' untuk menarik (git pull) pembaruan darurat dari VPS/GitHub.`n" -ForegroundColor Yellow
+    $vpsData = $null
+    if (-not $SkipVPS) {
+        Write-Host "Mengambil data versi dari VPS..." -ForegroundColor DarkGray
+        $vpsData = Get-VpsVersions
+        if (-not $vpsData) {
+            Write-Host "[WARN] Tidak dapat terhubung ke VPS, tampil local-only" -ForegroundColor DarkYellow
+        }
+    }
+
+    $header = "{0,-12} {1,-12} {2,-12} {3,-10}" -f "APP", "LOCAL", "VPS", "STATUS"
+    Write-Host $header -ForegroundColor White
+    Write-Host ("-" * 50)
+
+    foreach ($appKey in $Apps.Keys) {
+        $app     = $Apps[$appKey]
+        $local   = Get-LocalVersion -AppDir $app.AppDir
+        $vps     = if ($vpsData) { $vpsData.($app.VpsKey) } else { $null }
+        $status  = Compare-Versions -Local $local -Vps $vps
+
+        $localStr = if ($local) { "v$local" } else { "N/A" }
+        $vpsStr   = if ($vps)   { "v$vps"   } else { "---" }
+
+        $color = switch ($status) {
+            "SYNC"          { "Green" }
+            "AHEAD"         { "Yellow" }
+            "BEHIND"        { "Red" }
+            "VPS_UNKNOWN"   { "DarkGray" }
+            "LOCAL_MISSING" { "DarkYellow" }
+            default         { "White" }
+        }
+
+        $row = "{0,-12} {1,-12} {2,-12} {3,-10}" -f $appKey, $localStr, $vpsStr, $status
+        Write-Host $row -ForegroundColor $color
+    }
+
+    Write-Host ""
+    if (-not $SSH_KEY) {
+        Write-Host "[WARN] SSH Key tidak ditemukan. Tambahkan sangsakala.pem atau set SSH_KEY di .env.deploy" -ForegroundColor DarkYellow
     }
 }
 
-function Sync-FromVPS {
-    Write-Host "`n=== [SINKRONISASI EKOSISTEM SANGSAKALA: VPS/GITHUB -> LOKAL] ===" -ForegroundColor Cyan
-    Write-Host "Mengambil status remote terbaru dari origin (git fetch --tags)..." -ForegroundColor Gray
+# ============================================================
+# ACTION: SYNC (Tarik hotfix VPS -> lokal)
+# ============================================================
 
-    $pulledCount = 0
+function Invoke-Sync {
+    Write-Host "[sync] Menarik perubahan terbaru dari GitHub..." -ForegroundColor Cyan
+    Push-Location $MONOREPO_ROOT
+    git fetch origin
+    git pull origin main
+    if ($LASTEXITCODE -eq 0) {
+        Write-Host "[OK] Sync berhasil" -ForegroundColor Green
+    } else {
+        Write-Host "[FAIL] Sync gagal" -ForegroundColor Red
+    }
+    Pop-Location
+}
 
-    foreach ($k in $Projects.Keys) {
-        $p = $Projects[$k]
-        $local = $p.LocalPath
-        $branch = $p.Branch
+# ============================================================
+# ACTION: BUMP
+# ============================================================
 
-        if (-not (Test-Path (Join-Path $local ".git"))) { continue }
+function Invoke-Bump {
+    # Tentukan daftar app
+    $targetList = if ($Target -eq "all") { @($Apps.Keys) } `
+                  elseif ($Apps.ContainsKey($Target)) { @($Target) } `
+                  else { Write-Host "[FAIL] Target '$Target' tidak dikenal" -ForegroundColor Red; return }
 
-        Write-Host "`n-> [$($p.Name)] Memeriksa remote origin ($branch)..." -ForegroundColor Magenta
-        git -C $local fetch origin $branch --tags 2>$null
+    foreach ($appKey in $targetList) {
+        $app     = $Apps[$appKey]
+        $current = Get-LocalVersion -AppDir $app.AppDir
 
-        $behind = [int]((& git -C $local rev-list --count HEAD..origin/$branch 2>$null) -replace "\r?\n", "").Trim()
-        $ahead  = [int]((& git -C $local rev-list --count origin/$branch..HEAD 2>$null) -replace "\r?\n", "").Trim()
+        if (-not $current) {
+            Write-Host "[WARN] $($app.AppDir)/package.json tidak ditemukan, skip" -ForegroundColor DarkYellow
+            continue
+        }
 
-        if ($behind -gt 0) {
-            Write-Host "   [BEHIND] Tertinggal $behind commit dari remote! Menjalankan git pull origin $branch..." -ForegroundColor Yellow
-            $pullOut = git -C $local pull origin $branch 2>&1
-            Write-Host "   [OK] $pullOut" -ForegroundColor Green
-            $pulledCount++
-        } elseif ($ahead -gt 0) {
-            Write-Host "   [AHEAD] Lokal lebih maju $ahead commit dari remote (siap dideploy)." -ForegroundColor Cyan
+        $newVer = Get-BumpedVersion -Current $current -BumpType $BumpType
+        Write-Host "[bump] $appKey: $current -> $newVer ($BumpType)" -ForegroundColor Yellow
+
+        Set-LocalVersion -AppDir $app.AppDir -NewVersion $newVer
+
+        # Update CHANGELOG.md
+        $changelogPath = Join-Path $MONOREPO_ROOT "$($app.AppDir)\CHANGELOG.md"
+        $dateStr       = Get-Date -Format "yyyy-MM-dd"
+        $entry         = "## [$newVer] - $dateStr`n`n### Changed`n- $Message`n`n"
+        if (Test-Path $changelogPath) {
+            $existing = Get-Content $changelogPath -Raw
+            Set-Content -Path $changelogPath -Value ($entry + $existing) -NoNewline
         } else {
-            Write-Host "   [UP-TO-DATE] Repositori sudah sejajar dengan remote GitHub & VPS." -ForegroundColor Gray
+            Set-Content -Path $changelogPath -Value "# Changelog`n`n$entry" -NoNewline
+        }
+        Write-Host "[OK] CHANGELOG.md diperbarui" -ForegroundColor Green
+
+        if ($Push) {
+            Push-Location $MONOREPO_ROOT
+            git add "$($app.AppDir)/package.json" "$($app.AppDir)/CHANGELOG.md"
+            git commit -m "chore($appKey): bump version to $newVer - $Message"
+            $tagName = "$appKey@$newVer"
+            git tag $tagName
+            git push origin main
+            git push origin $tagName
+            Write-Host "[OK] Pushed & tagged: $tagName" -ForegroundColor Green
+            Pop-Location
         }
     }
-
-    Write-Host "`n[SELESAI] Sinkronisasi selesai! $pulledCount repositori ditarik ke versi terbaru.`n" -ForegroundColor Green
-    Show-Status
 }
 
-function Tag-Baseline {
-    Write-Host "`n=== [MEMBUAT GIT TAG BASELINE v2.0.0 DI SELURUH REPO] ===" -ForegroundColor Cyan
-    foreach ($k in $Projects.Keys) {
-        $p = $Projects[$k]
-        $local = $p.LocalPath
-        $pkgPath = Join-Path $local "package.json"
+# ============================================================
+# ACTION: TAG-BASELINE (tandai v3.0.0 sebagai titik awal)
+# ============================================================
 
-        if (-not (Test-Path $pkgPath)) { continue }
-        $json = Get-Content $pkgPath -Raw | ConvertFrom-Json
-        $ver = $json.version
-        if (-not $ver) { continue }
+function Invoke-TagBaseline {
+    Write-Host "[tag-baseline] Menandai baseline v3.0.0 untuk semua app..." -ForegroundColor Cyan
+    Push-Location $MONOREPO_ROOT
 
-        $tag = "v$ver"
-        $existingTags = git -C $local tag -l $tag
-        if ($existingTags -contains $tag) {
-            Write-Host "-> [$($p.Name)] Tag $tag sudah ada, melewati." -ForegroundColor Yellow
+    foreach ($appKey in $Apps.Keys) {
+        $app = $Apps[$appKey]
+        $tagName = "$appKey@$($app.Baseline)"
+        git tag $tagName 2>&1
+        if ($LASTEXITCODE -eq 0) {
+            Write-Host "[OK] Tag: $tagName" -ForegroundColor Green
         } else {
-            Write-Host "-> [$($p.Name)] Membuat git tag $tag..." -ForegroundColor Green
-            $tagMsg = "Release $($tag): Sangsakala Gen-2 Architecture Baseline (PostgreSQL 16 SSOT)"
-            git -C $local tag -a $tag -m $tagMsg
-            if ($Push) {
-                Write-Host "   Pushing tag $tag ke GitHub ($($p.Branch))..." -ForegroundColor Gray
-                git -C $local push origin $tag
-            }
+            Write-Host "[INFO] Tag $tagName sudah ada" -ForegroundColor DarkGray
         }
     }
-    Write-Host "`n[SUCCESS] Pembuatan baseline tags selesai!`n" -ForegroundColor Green
+
+    if ($Push) {
+        git push origin --tags
+        Write-Host "[OK] Semua tags dipush ke GitHub" -ForegroundColor Green
+    } else {
+        Write-Host "[INFO] Gunakan -Push untuk push tags ke GitHub" -ForegroundColor DarkGray
+    }
+    Pop-Location
 }
 
-function Bump-Project {
-    param(
-        [string]$ProjectKey,
-        [string]$Type,
-        [string]$Msg,
-        [bool]$DoPush
-    )
+# ============================================================
+# DISPATCH
+# ============================================================
 
-    $p = $Projects[$ProjectKey]
-    $local = $p.LocalPath
-    $pkgPath = Join-Path $local "package.json"
-    $clPath = Join-Path $local "CHANGELOG.md"
-
-    if (-not (Test-Path $pkgPath)) {
-        Write-Host "[ERROR] package.json tidak ditemukan di: $local" -ForegroundColor Red
-        return
-    }
-
-    $rawContent = Get-Content $pkgPath -Raw
-    $json = $rawContent | ConvertFrom-Json
-    $oldVer = $json.version
-    if (-not $oldVer) { $oldVer = "2.0.0" }
-
-    $newVer = Calculate-Bump $oldVer $Type
-    $newTag = "v$newVer"
-
-    Write-Host "`n-> Memproses [$($p.Name)]: v$oldVer -> $newTag ($($Type.ToUpper()))" -ForegroundColor Magenta
-
-    # 1. Update package.json dengan regex untuk menjaga format indentation
-    $newRaw = [System.Text.RegularExpressions.Regex]::Replace($rawContent, '("version"\s*:\s*")[^"]+(")', "`${1}$newVer`${2}")
-    $utf8NoBom = New-Object System.Text.UTF8Encoding($False)
-    [System.IO.File]::WriteAllText((Resolve-Path $pkgPath), $newRaw, $utf8NoBom)
-    Write-Host "   [OK] Diperbarui package.json ke $newVer" -ForegroundColor Green
-
-    # 2. Update CHANGELOG.md jika ada
-    if (Test-Path $clPath) {
-        $today = (Get-Date).ToString("yyyy-MM-dd")
-        $clContent = Get-Content $clPath -Raw
-        $entryHeader = "## [$newVer] - $today"
-        if ($clContent -notmatch "\[$newVer\]") {
-            $entry = "`n$entryHeader`n### Changed`n- $Msg`n"
-            $pattern = '(# Changelog[\s\S]*?adheres to \[Semantic Versioning\][^\r\n]*\r?\n)'
-            if ($clContent -match $pattern) {
-                $clContent = [System.Text.RegularExpressions.Regex]::Replace($clContent, $pattern, "`${1}$entry")
-            } else {
-                $clContent = "$entry`n" + $clContent
-            }
-            $utf8NoBom = New-Object System.Text.UTF8Encoding($False)
-            [System.IO.File]::WriteAllText((Resolve-Path $clPath), $clContent, $utf8NoBom)
-            Write-Host "   [OK] Dicatat entri baru di CHANGELOG.md" -ForegroundColor Green
-        }
-    }
-
-    # 3. Git commit & tag
-    if (Test-Path (Join-Path $local ".git")) {
-        git -C $local add package.json CHANGELOG.md
-        git -C $local commit -m "chore(release): $newTag - $Msg"
-        $tagMsg = "Release $($newTag): $Msg"
-        git -C $local tag -a $newTag -m $tagMsg
-        Write-Host "   [OK] Dibuat Git commit dan tag $newTag" -ForegroundColor Green
-
-        if ($DoPush) {
-            Write-Host "   [PUSH] Mendorong commit dan tags ke origin ($($p.Branch))..." -ForegroundColor Cyan
-            git -C $local push origin $p.Branch --tags
-        }
-    }
-}
-
-# --- Router Eksekusi ---
-switch ($Action.ToLower()) {
-    "status" {
-        Show-Status
-    }
-    "sync" {
-        Sync-FromVPS
-    }
-    "tag-baseline" {
-        Tag-Baseline
-    }
-    "bump" {
-        $targets = @()
-        if ($Target -eq "all") {
-            $targets = @("web", "score", "admin", "api", "socket", "wabot")
-        } elseif ($Projects.Contains($Target.ToLower())) {
-            $targets = @($Target.ToLower())
-        } else {
-            Write-Host "[ERROR] Target '$Target' tidak dikenal! Pilihan: web, score, admin, api, socket, wabot, all" -ForegroundColor Red
-            exit 1
-        }
-
-        foreach ($t in $targets) {
-            Bump-Project -ProjectKey $t -Type $BumpType -Msg $Message -DoPush $Push.IsPresent
-        }
-        Show-Status
-    }
+switch ($Action) {
+    "status"       { Invoke-Status }
+    "sync"         { Invoke-Sync }
+    "bump"         { Invoke-Bump }
+    "tag-baseline" { Invoke-TagBaseline }
 }

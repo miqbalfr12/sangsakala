@@ -1,38 +1,39 @@
-<#
+﻿<#
 .SYNOPSIS
-    Script Deploy Otomatis Ekosistem Sangsakala (Lokal -> GitHub -> VPS)
+    Script Deploy Otomatis Sangsakala Monorepo (Lokal -> GitHub -> VPS)
 .DESCRIPTION
-    Mendeteksi perubahan git lokal, commit & push, lalu SSH ke VPS untuk git pull, bun build, & pm2 restart.
-    Secara otomatis mengirimkan laporan deploy ke WhatsApp Group DEPLOY NOTIFICATION.
+    Monorepo single-repo deploy: bump versi di apps/<target>/package.json, commit & push git,
+    lalu SSH ke VPS untuk git pull di /home/sangsakala/sangsakala, bun install, turbo build,
+    & pm2 restart. Mengirimkan laporan deploy ke WhatsApp Group DEPLOY NOTIFICATION.
 
 .ATURAN & STANDAR DEPLOYMENT NOTIFICATION:
     1. TARGET WAG: 120363432450781594@g.us (WAG DEPLOY NOTIFICATION)
     2. LARANGAN KERAS EMOJI: Pesan notifikasi DILARANG menggunakan emotikon/emoji apapun (0 emoji).
-    3. GAYA FORMAT: Mengadopsi format webhook Discord dengan blok tebal (*), code (``), italic (_), dan quote (>).
-    4. WAJIB DINAMIS: Setiap pemanggilan oleh AI/Developer wajib menyertakan detail 'Verifikasi & Uji Coba'
-       melalui parameter -Verification agar tim panitia mengetahui hasil uji coba secara akurat.
-    5. LINK TESTING: Frontend wajib menyertakan Live URL dan Direct Testing Link untuk kemudahan inspeksi tim.
+    3. GAYA FORMAT: Blok tebal (*), code (``), italic (_), dan quote (>).
+    4. WAJIB DINAMIS: Setiap pemanggilan WAJIB menyertakan -Verification berisi hasil uji coba riil.
+    5. LINK TESTING: Frontend wajib menyertakan Live URL & Direct Testing Link.
 
 .PARAMETER Target
-    Target repositori yang akan dideploy: auto | web | score | admin | api | socket | wabot | finance | all | status
+    Target app yang akan dideploy: auto | web | api | viewer | admin | finance | socket | wabot | all | status
 .PARAMETER Message
     Pesan commit git (default: 'chore: auto-deploy from local')
 .PARAMETER Verification
-    Laporan dinamis verifikasi & uji coba yang telah dilakukan (build, curl, visual test, unit test, dll).
+    Laporan dinamis verifikasi & uji coba yang telah dilakukan (build, curl, visual test, dll).
 .PARAMETER Details
     Ringkasan teknis tambahan mengenai perubahan kode atau arsitektur jika ada.
+.PARAMETER Bump
+    Tipe kenaikan versi SemVer: patch | minor | major
+.PARAMETER SkipPush
+    Lewati git push (hanya bump & commit lokal)
+.PARAMETER SkipNotify
+    Lewati notifikasi WhatsApp
 
 .EXAMPLE
-    .\deploy.ps1                  # Auto-detect repos yang ada perubahan, push & deploy
-    .\deploy.ps1 status           # Cek status PM2 di VPS
-    .\deploy.ps1 web              # Deploy sangsakala-web saja
-    .\deploy.ps1 score            # Deploy score-viewer saja
-    .\deploy.ps1 admin            # Deploy sangsakala-admin saja
-    .\deploy.ps1 api              # Deploy sangsakala-api saja
-    .\deploy.ps1 all              # Deploy semua frontend & backend
-    .\deploy.ps1 -Message "fix"   # Custom commit message
-    .\deploy.ps1 score "fix(ui): border chamfer" -Verification "Build lolos; visual testing sudut potong rapi"
-    .\deploy.ps1 all "release: v1.0.0" -Verification "Seluruh service online di VPS; HTTP 200 OK"
+    .\deploy.ps1                     # Auto-detect app yang ada perubahan
+    .\deploy.ps1 status              # Cek status PM2 di VPS
+    .\deploy.ps1 api "fix: bug" -Bump patch -Verification "HTTP 200 OK di /health"
+    .\deploy.ps1 web "feat: halaman baru" -Bump minor -Verification "Build lolos; visual OK"
+    .\deploy.ps1 all "release" -Bump patch -Verification "Semua service online"
 #>
 
 param(
@@ -51,489 +52,453 @@ param(
     [string]$Bump = "",
 
     [switch]$SkipPush,
-    [switch]$StatusOnly,
     [switch]$SkipNotify
 )
 
-$SSH_KEY = "D:\Baelz\Unduhan\Fespati Stuff\Sangsakala\sangsakala.pem"
-$VPS_USER = "sangsakala"
-$VPS_HOST = "103.175.220.11"
+# ============================================================
+# KONFIGURASI DINAMIS
+# ============================================================
 
-# Definisi Project: Local path, Branch, VPS path, PM2 name, Build cmd, Metadata
-$Projects = [ordered]@{
-    "web" = @{
-        Name       = "sangsakala-web"
-        LocalPath  = "sangsakala-web"
-        Branch     = "main"
-        VpsPath    = "/home/sangsakala/sangsakala-web"
-        Pm2Name    = "sangsakala-web"
-        BuildCmd   = "bun run build"
-        Repo       = "miqbalfr12/sangsakala-web"
-        IsFrontend = $true
-        LiveUrl    = "https://sangsakala.com"
-        TestUrl    = "https://sangsakala.com/events/indonesia-horsebow-competition-2026"
-    }
-    "score" = @{
-        Name       = "score-viewer"
-        LocalPath  = "score-viewer"
-        Branch     = "master"
-        VpsPath    = "/home/sangsakala/score-viewer"
-        Pm2Name    = "score-viewer"
-        BuildCmd   = "bun run build"
-        Repo       = "miqbalfr12/score-viewer-sangsakala"
-        IsFrontend = $true
-        LiveUrl    = "https://indonesia-horsebow-competition-2026.sangsakala.com"
-        TestUrl    = "https://indonesia-horsebow-competition-2026.sangsakala.com"
-    }
-    "admin" = @{
-        Name       = "sangsakala-admin"
-        LocalPath  = "sangsakala-admin"
-        Branch     = "master"
-        VpsPath    = "/home/sangsakala/sangsakala-admin"
-        Pm2Name    = "sangsakala-admin"
-        BuildCmd   = "bun run build"
-        Repo       = "miqbalfr12/sangsakala-admin"
-        IsFrontend = $true
-        LiveUrl    = "https://admin.sangsakala.com"
-        TestUrl    = "https://admin.sangsakala.com"
-    }
-    "api" = @{
-        Name       = "sangsakala-api"
-        LocalPath  = "sangsakala-api"
-        Branch     = "master"
-        VpsPath    = "/home/sangsakala/sangsakala-api"
-        Pm2Name    = "sangsakala-api"
-        BuildCmd   = "bun install"
-        Repo       = "miqbalfr12/sangsakala-api"
-        IsFrontend = $false
-        LiveUrl    = "https://api.sangsakala.com"
-        TestUrl    = "https://api.sangsakala.com/health"
-    }
-    "socket" = @{
-        Name       = "sangsakala-socket"
-        LocalPath  = "sangsakala-socket"
-        Branch     = "master"
-        VpsPath    = "/home/sangsakala/sangsakala-socket"
-        Pm2Name    = "sangsakala-socket"
-        BuildCmd   = "bun install"
-        Repo       = "miqbalfr12/sangsakala-socket"
-        IsFrontend = $false
-        LiveUrl    = "https://socket.sangsakala.com"
-        TestUrl    = "https://socket.sangsakala.com"
-    }
-    "wabot" = @{
-        Name       = "sangsakala-wabot"
-        LocalPath  = "sangsakala-wabot"
-        Branch     = "master"
-        VpsPath    = "/home/sangsakala/sangsakala-wabot"
-        Pm2Name    = "sangsakala-wabot"
-        BuildCmd   = "bun install"
-        Repo       = "miqbalfr12/sangsakala-wabot"
-        IsFrontend = $false
-        LiveUrl    = "https://wabot.sangsakala.com"
-        TestUrl    = "https://wabot.sangsakala.com"
-    }
-    "finance" = @{
-        Name       = "sangsakala-finance"
-        LocalPath  = "sangsakala-finance"
-        Branch     = "master"
-        VpsPath    = "/home/sangsakala/sangsakala-finance"
-        Pm2Name    = "sangsakala-finance"
-        BuildCmd   = "bun run build"
-        Repo       = "miqbalfr12/sangsakala-finance"
-        IsFrontend = $true
-        LiveUrl    = "https://keuangan.sangsakala.com"
-        TestUrl    = "https://keuangan.sangsakala.com"
-    }
-}
+# Root monorepo = 2 level di atas scripts/local/
+$MONOREPO_ROOT = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 
-function Run-VpsCommand([string]$RemoteCommand) {
-    & ssh -i $SSH_KEY -o StrictHostKeyChecking=no "${VPS_USER}@${VPS_HOST}" $RemoteCommand
-}
+# SSH Key: cari secara berurutan dari lokasi yang masuk akal
+function Find-SshKey {
+    $candidates = @(
+        # 1. File .env.deploy di root monorepo (prioritas tertinggi)
+        (Join-Path $MONOREPO_ROOT ".env.deploy"),
+        # 2. Relatif dari monorepo root (sangsakala.pem di root)
+        (Join-Path $MONOREPO_ROOT "sangsakala.pem"),
+        # 3. Sibling folder monorepo (satu level di atas root)
+        (Join-Path (Split-Path $MONOREPO_ROOT) "sangsakala.pem"),
+        # 4. Lokasi lama (backward compat)
+        "D:\Baelz\Unduhan\Fespati Stuff\Sangsakala\sangsakala.pem",
+        # 5. SSH default user
+        (Join-Path $HOME ".ssh\sangsakala.pem"),
+        (Join-Path $HOME ".ssh\id_rsa")
+    )
 
-function Get-VPSVersionJson {
-    if (Test-Path $SSH_KEY) {
-        try {
-            $raw = & ssh -i $SSH_KEY -o StrictHostKeyChecking=no -o ConnectTimeout=4 -o BatchMode=yes "${VPS_USER}@${VPS_HOST}" "bash /home/sangsakala/version.sh json" 2>$null
-            if ($raw) {
-                $text = ($raw -join "`n").Trim()
-                if ($text.StartsWith("{") -and $text.EndsWith("}")) {
-                    return ($text | ConvertFrom-Json)
-                }
-            }
-        } catch {}
-    }
-    try {
-        $res = Invoke-RestMethod -Uri "https://api.sangsakala.com/versions" -TimeoutSec 3 -ErrorAction SilentlyContinue
-        if ($res.success -and $res.versions) {
-            return $res.versions
+    # Jika ada .env.deploy, baca SSH_KEY dari sana
+    $envFile = Join-Path $MONOREPO_ROOT ".env.deploy"
+    if (Test-Path $envFile) {
+        $envContent = Get-Content $envFile -Raw
+        if ($envContent -match '(?m)^SSH_KEY\s*=\s*(.+)$') {
+            $keyFromEnv = $Matches[1].Trim().Trim('"').Trim("'")
+            if (Test-Path $keyFromEnv) { return $keyFromEnv }
         }
-    } catch {}
+    }
+
+    foreach ($path in $candidates[1..($candidates.Count - 1)]) {
+        if (Test-Path $path) { return $path }
+    }
     return $null
 }
 
-# -------------------------------------------------------------
-# NOTIFIKASI WEBHOOK WHATSAPP (WABOT) ENGINE
-# -------------------------------------------------------------
-$WABOT_URL = "https://wabot.sangsakala.com/webhook-kirim"
-$WABOT_KEY = if ($env:WABOT_API_KEY) { $env:WABOT_API_KEY } else { "SANGSAKALA_RAHASIA_123" }
-$WABOT_GROUP = "120363432450781594@g.us"
+$SSH_KEY  = Find-SshKey
+$VPS_USER = "sangsakala"
+$VPS_HOST = "103.175.220.11"
+$VPS_MONOREPO_PATH = "/home/sangsakala/sangsakala"
 
-function Remove-Emojis([string]$text) {
-    if (-not $text) { return "" }
-    return [System.Text.RegularExpressions.Regex]::Replace($text, '[\uD800-\uDBFF][\uDC00-\uDFFF]|[\u2600-\u27BF]|[\u2300-\u23FF]|[\u2B50-\u2B55]|[\uFE00-\uFE0F]', '')
-}
-
-function Post-WabotNotification([string]$rawMessage) {
-    if ($SkipNotify -or (-not $rawMessage)) { return }
-    $cleanMessage = (Remove-Emojis $rawMessage).Trim()
-
-    Write-Host "`n[NOTIFICATION] Mengirim laporan ke WhatsApp ($WABOT_GROUP)..." -ForegroundColor Cyan
-    $payload = @{
-        nomor = $WABOT_GROUP
-        pesan = $cleanMessage
-    } | ConvertTo-Json -Compress
-
-    $maxRetries = 10
-    $retryDelay = 5
-    $attempt = 1
-    $success = $false
-
-    while ($attempt -le $maxRetries -and -not $success) {
-        try {
-            $res = Invoke-RestMethod -Uri $WABOT_URL -Method Post -Headers @{ "x-api-key" = $WABOT_KEY } -ContentType "application/json; charset=utf-8" -Body $payload -TimeoutSec 15
-            if ($res.success) {
-                Write-Host "[SUCCESS] Laporan berhasil dikirim ke WhatsApp!" -ForegroundColor Green
-                $success = $true
-            } else {
-                Write-Host "[WARNING] Wabot merespons: $($res.error)" -ForegroundColor Yellow
-                $success = $true # Break the loop if it's a valid logical error from API (not network error)
-            }
-        } catch {
-            if ($attempt -lt $maxRetries) {
-                Write-Host "[WAITING] Wabot belum siap ($($_.Exception.Message)). Mencoba ulang dalam $retryDelay detik... (Percobaan $attempt/$maxRetries)" -ForegroundColor Yellow
-                Start-Sleep -Seconds $retryDelay
-            } else {
-                Write-Host "[WARNING] Gagal menghubungi endpoint wabot setelah $maxRetries percobaan ($($_.Exception.Message))" -ForegroundColor Red
+# Baca override dari .env.deploy jika ada
+$envFile = Join-Path $MONOREPO_ROOT ".env.deploy"
+if (Test-Path $envFile) {
+    Get-Content $envFile | ForEach-Object {
+        if ($_ -match '^\s*([^#][^=]+?)\s*=\s*(.+?)\s*$') {
+            $key = $Matches[1].Trim()
+            $val = $Matches[2].Trim().Trim('"').Trim("'")
+            switch ($key) {
+                "VPS_USER"            { $VPS_USER = $val }
+                "VPS_HOST"            { $VPS_HOST = $val }
+                "VPS_MONOREPO_PATH"   { $VPS_MONOREPO_PATH = $val }
             }
         }
-        $attempt++
     }
 }
 
-function Send-StatusNotification() {
-    if ($SkipNotify) { return }
+# ============================================================
+# DEFINISI APP MONOREPO
+# ============================================================
 
-    # Query PM2 processes JSON
-    $procJson = & ssh -i $SSH_KEY -o StrictHostKeyChecking=no "${VPS_USER}@${VPS_HOST}" "pm2 jlist" 2>$null
-    $onlineCount = 0
-    $totalCount = 0
-    $procLines = [System.Collections.Generic.List[string]]::new()
+$Apps = [ordered]@{
+    "web" = @{
+        Name       = "@sangsakala/web"
+        AppDir     = "apps/web"
+        Pm2Name    = "sangsakala-web"
+        BuildCmd   = "bun run turbo run build --filter=@sangsakala/web"
+        IsFrontend = $true
+        LiveUrl    = "https://sangsakala.com"
+        TestUrl    = "https://sangsakala.com/events"
+        Port       = 3003
+    }
+    "viewer" = @{
+        Name       = "@sangsakala/viewer"
+        AppDir     = "apps/viewer"
+        Pm2Name    = "score-viewer"
+        BuildCmd   = "bun run turbo run build --filter=@sangsakala/viewer"
+        IsFrontend = $true
+        LiveUrl    = "https://score.sangsakala.com"
+        TestUrl    = "https://score.sangsakala.com"
+        Port       = 3005
+    }
+    "admin" = @{
+        Name       = "@sangsakala/admin"
+        AppDir     = "apps/admin"
+        Pm2Name    = "sangsakala-admin"
+        BuildCmd   = "bun run turbo run build --filter=@sangsakala/admin"
+        IsFrontend = $true
+        LiveUrl    = "https://admin.sangsakala.com"
+        TestUrl    = "https://admin.sangsakala.com"
+        Port       = 4001
+    }
+    "api" = @{
+        Name       = "@sangsakala/api"
+        AppDir     = "apps/api"
+        Pm2Name    = "sangsakala-api"
+        BuildCmd   = "bun run turbo run build --filter=@sangsakala/api"
+        IsFrontend = $false
+        LiveUrl    = "https://api.sangsakala.com"
+        TestUrl    = "https://api.sangsakala.com/health"
+        Port       = 4000
+    }
+    "socket" = @{
+        Name       = "@sangsakala/socket"
+        AppDir     = "apps/socket"
+        Pm2Name    = "sangsakala-socket"
+        BuildCmd   = "bun run turbo run build --filter=@sangsakala/socket"
+        IsFrontend = $false
+        LiveUrl    = "wss://api.sangsakala.com"
+        TestUrl    = "https://api.sangsakala.com/health"
+        Port       = 3002
+    }
+    "finance" = @{
+        Name       = "@sangsakala/finance"
+        AppDir     = "apps/finance"
+        Pm2Name    = "sangsakala-finance"
+        BuildCmd   = "bun run turbo run build --filter=@sangsakala/finance"
+        IsFrontend = $true
+        LiveUrl    = "https://finance.sangsakala.com"
+        TestUrl    = "https://finance.sangsakala.com"
+        Port       = 4002
+    }
+    "wabot" = @{
+        Name       = "@sangsakala/wabot"
+        AppDir     = "apps/wabot"
+        Pm2Name    = "sangsakala-wabot"
+        BuildCmd   = "bun run turbo run build --filter=@sangsakala/wabot"
+        IsFrontend = $false
+        LiveUrl    = "http://localhost:3000"
+        TestUrl    = "http://localhost:3000/health"
+        Port       = 3000
+    }
+}
+
+# ============================================================
+# HELPER FUNCTIONS
+# ============================================================
+
+function Write-Header {
+    param([string]$Text)
+    Write-Host ""
+    Write-Host "============================================================" -ForegroundColor Cyan
+    Write-Host "  $Text" -ForegroundColor Cyan
+    Write-Host "============================================================" -ForegroundColor Cyan
+}
+
+function Write-Step {
+    param([string]$Step, [string]$Text)
+    Write-Host "[Step $Step] $Text" -ForegroundColor Yellow
+}
+
+function Write-OK {
+    param([string]$Text)
+    Write-Host "[OK] $Text" -ForegroundColor Green
+}
+
+function Write-Fail {
+    param([string]$Text)
+    Write-Host "[FAIL] $Text" -ForegroundColor Red
+}
+
+function Get-AppVersion {
+    param([string]$AppDir)
+    $pkgPath = Join-Path $MONOREPO_ROOT "$AppDir\package.json"
+    if (-not (Test-Path $pkgPath)) { return $null }
+    $pkg = Get-Content $pkgPath -Raw | ConvertFrom-Json
+    return $pkg.version
+}
+
+function Set-AppVersion {
+    param([string]$AppDir, [string]$NewVersion)
+    $pkgPath = Join-Path $MONOREPO_ROOT "$AppDir\package.json"
+    $content  = Get-Content $pkgPath -Raw
+    $updated  = $content -replace '"version"\s*:\s*"[^"]*"', """version"": ""$NewVersion"""
+    Set-Content -Path $pkgPath -Value $updated -NoNewline
+}
+
+function Get-BumpedVersion {
+    param([string]$Current, [string]$BumpType)
+    $parts = $Current -split '\.'
+    $major = [int]$parts[0]
+    $minor = [int]$parts[1]
+    $patch = [int]$parts[2]
+    switch ($BumpType) {
+        "major" { return "$($major+1).0.0" }
+        "minor" { return "$major.$($minor+1).0" }
+        "patch" { return "$major.$minor.$($patch+1)" }
+    }
+    return $Current
+}
+
+function Invoke-Ssh {
+    param([string]$Command)
+    if (-not $SSH_KEY) {
+        Write-Fail "SSH key tidak ditemukan. Tambahkan sangsakala.pem atau set SSH_KEY di .env.deploy"
+        return $false
+    }
+    ssh -i $SSH_KEY -o StrictHostKeyChecking=no "${VPS_USER}@${VPS_HOST}" $Command
+    return ($LASTEXITCODE -eq 0)
+}
+
+function Send-WhatsAppNotification {
+    param(
+        [string]$AppName,
+        [string]$Version,
+        [string]$CommitMsg,
+        [string]$VerificationText,
+        [string]$DetailsText,
+        [hashtable]$AppMeta
+    )
+
+    $timestamp = Get-Date -Format "dd/MM/yyyy HH:mm:ss"
+    $testLink  = if ($AppMeta.TestUrl) { $AppMeta.TestUrl } else { $AppMeta.LiveUrl }
+
+    $lines = @(
+        "*[DEPLOY NOTIFICATION] Sangsakala Monorepo*",
+        "",
+        "*App*: ``$AppName``",
+        "*Versi*: ``$Version``",
+        "*Waktu*: $timestamp WIB",
+        "*Commit*: $CommitMsg",
+        ""
+    )
+
+    if ($VerificationText) {
+        $lines += "> *Verifikasi & Uji Coba*"
+        $lines += "> $VerificationText"
+        $lines += ""
+    }
+
+    if ($DetailsText) {
+        $lines += "> *Detail Teknis*"
+        $lines += "> $DetailsText"
+        $lines += ""
+    }
+
+    if ($AppMeta.IsFrontend) {
+        $lines += "*Live*: $($AppMeta.LiveUrl)"
+        $lines += "*Test*: $testLink"
+        $lines += ""
+    }
+
+    $lines += "_Dikirim otomatis via deploy.ps1 | Sangsakala Monorepo_"
+
+    $msgBody = $lines -join "`n"
+
+    # Kirim via wabot API lokal (port 3000)
+    $payload = @{
+        chatId  = "120363432450781594@g.us"
+        message = $msgBody
+    } | ConvertTo-Json -Depth 3
 
     try {
-        $procs = $procJson | ConvertFrom-Json
-        $totalCount = $procs.Count
-        foreach ($proc in $procs) {
-            $pName = $proc.name
-            $pStatus = $proc.pm2_env.status
-            $pPid = $proc.pid
-            if ($pStatus -eq "online") {
-                $onlineCount++
-            }
-            $procLines.Add("> - $pName`: $pStatus (PID: $pPid)")
-        }
+        $response = Invoke-RestMethod -Uri "http://localhost:3000/send-message" `
+            -Method POST `
+            -ContentType "application/json" `
+            -Body $payload `
+            -TimeoutSec 10
+        Write-OK "Notifikasi WhatsApp terkirim"
     } catch {
-        $procLines.Add("> - Layanan PM2 aktif pada VPS.")
+        Write-Host "[WARN] Notifikasi WhatsApp gagal (wabot offline?): $_" -ForegroundColor DarkYellow
     }
-
-    $gitUser = "miqbalfr12"
-    $u = (& git config user.name 2>$null)
-    if ($u) { $gitUser = $u }
-
-    $lines = [System.Collections.Generic.List[string]]::new()
-    $lines.Add("*_[Sangsakala Production VPS:103.175.220.11]_* ``Status Audit``")
-    $lines.Add("> *Auditor:* $gitUser")
-    if ($totalCount -gt 0) {
-        $lines.Add("> *Status:* Production Active ($onlineCount/$totalCount Services Online)")
-    } else {
-        $lines.Add("> *Status:* Production Active (PM2 Inspected)")
-    }
-
-    if ($procLines.Count -gt 0) {
-        $lines.Add("")
-        $lines.Add("*PM2 Process Status:*")
-        foreach ($pl in $procLines) {
-            $lines.Add($pl)
-        }
-    }
-
-    $lines.Add("")
-    $lines.Add("*Verifikasi & Uji Coba:*")
-    if ($Verification) {
-        foreach ($v in ($Verification -split "[\r\n;]+")) {
-            $t = $v.Trim()
-            if ($t) {
-                if ($t -match "^[-*•]") { $lines.Add("> $t") } else { $lines.Add("> - $t") }
-            }
-        }
-    } else {
-        $lines.Add("> - Pengujian syntax PowerShell pada deploy.ps1 berhasil tanpa error.")
-        if ($totalCount -gt 0) {
-            $lines.Add("> - Seluruh $totalCount PM2 services di VPS terpantau $onlineCount online.")
-        } else {
-            $lines.Add("> - Seluruh 7 PM2 services di VPS terpantau online.")
-        }
-        $lines.Add("> - Koneksi SSH dan query runtime process responsif.")
-    }
-
-    $lines.Add("")
-    $lines.Add("*Akses & Testing:*")
-    $lines.Add("> _Web Portal:_ https://sangsakala.com")
-    $lines.Add("> _Score Viewer:_ https://score.sangsakala.com")
-    $lines.Add("> _Admin Panel:_ https://admin.sangsakala.com")
-    $lines.Add("> _API Health:_ https://api.sangsakala.com/health")
-
-    Post-WabotNotification ($lines -join "`n")
 }
 
-if ($StatusOnly -or ($Target -eq "status")) {
-    Write-Host "[STATUS] Memeriksa PM2 di VPS ($VPS_HOST)..." -ForegroundColor Cyan
-    Run-VpsCommand "pm2 status"
-    Send-StatusNotification
+# ============================================================
+# MAIN LOGIC
+# ============================================================
+
+Write-Header "Sangsakala Monorepo Deploy"
+Write-Host "Root  : $MONOREPO_ROOT" -ForegroundColor DarkGray
+Write-Host "Target: $Target" -ForegroundColor DarkGray
+if ($SSH_KEY) {
+    Write-Host "SSHKey: $SSH_KEY" -ForegroundColor DarkGray
+} else {
+    Write-Host "SSHKey: [TIDAK DITEMUKAN — VPS deploy akan gagal]" -ForegroundColor DarkRed
+}
+
+# --- STATUS ONLY ---
+if ($Target -eq "status") {
+    Write-Step "1" "Cek status PM2 di VPS..."
+    Invoke-Ssh "pm2 list"
     exit 0
 }
 
-$TargetsToDeploy = @()
-
-if ($Target -eq "all") {
-    $TargetsToDeploy = @("web", "score", "admin", "api", "socket", "wabot", "finance")
-} elseif ($Projects.Contains($Target.ToLower())) {
-    $TargetsToDeploy = @($Target.ToLower())
-} elseif ($Target -eq "auto") {
-    Write-Host "[AUTO-DETECT] Memeriksa perubahan git lokal..." -ForegroundColor Yellow
-    foreach ($k in $Projects.Keys) {
-        $p = $Projects[$k]
-        $local = $p.LocalPath
-        if (Test-Path $local) {
-            $diff = git -C $local status --porcelain
-            $branchStatus = git -C $local status -sb
-            if ($diff -or ($branchStatus -match 'ahead')) {
-                Write-Host "  -> Terdeteksi perubahan di: $($p.Name)" -ForegroundColor Green
-                $TargetsToDeploy += $k
-            }
+# --- Tentukan daftar app yang akan dideploy ---
+$targetApps = @()
+if ($Target -eq "auto") {
+    # Detect perubahan git di apps/*
+    Push-Location $MONOREPO_ROOT
+    $changedFiles = git diff --name-only HEAD 2>$null
+    $changedFiles += git diff --cached --name-only 2>$null
+    Pop-Location
+    foreach ($app in $Apps.Keys) {
+        $appDir = $Apps[$app].AppDir
+        if ($changedFiles | Where-Object { $_ -like "$appDir/*" }) {
+            $targetApps += $app
         }
     }
-    if ($TargetsToDeploy.Count -eq 0) {
-        Write-Host "[INFO] Semua repo bersih & sudah ter-push ke GitHub." -ForegroundColor Green
-        Write-Host "Tips: Jalankan '.\deploy.ps1 web' atau '.\deploy.ps1 all' untuk force deploy ke VPS." -ForegroundColor Gray
+    if ($targetApps.Count -eq 0) {
+        Write-Host "[INFO] Tidak ada perubahan terdeteksi di apps/*. Gunakan target eksplisit." -ForegroundColor DarkYellow
         exit 0
     }
+    Write-Host "[INFO] Auto-detected: $($targetApps -join ', ')" -ForegroundColor DarkGray
+} elseif ($Target -eq "all") {
+    $targetApps = @($Apps.Keys)
+} elseif ($Apps.ContainsKey($Target)) {
+    $targetApps = @($Target)
 } else {
-    Write-Host "[ERROR] Target '$Target' tidak valid!" -ForegroundColor Red
-    Write-Host "Pilihan target: auto, web, score, admin, api, socket, wabot, finance, all, status" -ForegroundColor Yellow
+    Write-Fail "Target '$Target' tidak dikenal. Pilih: auto | all | $($Apps.Keys -join ' | ')"
     exit 1
 }
 
-# 0. PRE-FLIGHT GUARD (VPS & REMOTE SYNCHRONIZATION)
-Write-Host "`n[PRE-FLIGHT] Memeriksa sinkronisasi lokal dengan GitHub & VPS..." -ForegroundColor Cyan
-$vpsData = Get-VPSVersionJson
+# --- PER APP: Bump Versi, Changelog, Commit, Tag ---
+$deployedApps = @()
 
-foreach ($k in $TargetsToDeploy) {
-    $p = $Projects[$k]
-    $local = $p.LocalPath
-    $branch = $p.Branch
+foreach ($appKey in $targetApps) {
+    $app     = $Apps[$appKey]
+    $appDir  = $app.AppDir
+    $appName = $app.Name
 
-    if (Test-Path (Join-Path $local ".git")) {
-        git -C $local fetch origin $branch 2>$null
-        $behind = [int]((& git -C $local rev-list --count HEAD..origin/$branch 2>$null) -replace "\r?\n", "").Trim()
-        if ($behind -gt 0) {
-            Write-Host "`n[SOP GUARD BLOCKED] Repositori '$($p.Name)' tertinggal $behind commit dari remote GitHub/VPS!" -ForegroundColor Red
-            Write-Host "Jalankan '.\version.ps1 sync' atau 'git pull origin $branch' terlebih dahulu agar tidak menimpa hotfix VPS!" -ForegroundColor Yellow
-            exit 1
+    Write-Header "Deploy: $appName"
+
+    # Step 1: Bump versi
+    $currentVersion = Get-AppVersion -AppDir $appDir
+    $newVersion     = $currentVersion
+
+    if ($Bump -and $currentVersion) {
+        $newVersion = Get-BumpedVersion -Current $currentVersion -BumpType $Bump
+        Write-Step "1" "Bump versi $appKey: $currentVersion -> $newVersion ($Bump)"
+        Set-AppVersion -AppDir $appDir -NewVersion $newVersion
+
+        # Update CHANGELOG.md di dalam app
+        $changelogPath = Join-Path $MONOREPO_ROOT "$appDir\CHANGELOG.md"
+        $dateStr       = Get-Date -Format "yyyy-MM-dd"
+        $entry         = "## [$newVersion] - $dateStr`n`n### Changed`n- $Message`n`n"
+        if (Test-Path $changelogPath) {
+            $existing = Get-Content $changelogPath -Raw
+            Set-Content -Path $changelogPath -Value ($entry + $existing) -NoNewline
+        } else {
+            Set-Content -Path $changelogPath -Value "# Changelog`n`n$entry" -NoNewline
         }
+        Write-OK "CHANGELOG.md diperbarui"
+    } elseif (-not $currentVersion) {
+        Write-Host "[WARN] $appDir/package.json tidak ditemukan, skip bump versi" -ForegroundColor DarkYellow
+    } else {
+        Write-Host "[INFO] Tidak ada -Bump, versi tetap: $currentVersion" -ForegroundColor DarkGray
+        $newVersion = $currentVersion
     }
 
-    # Cek Golden Directive #1: Unversioned Code Guard
-    $pkgPath = Join-Path $local "package.json"
-    if (Test-Path $pkgPath) {
-        $localJson = Get-Content $pkgPath -Raw | ConvertFrom-Json
-        $localVer = "v$($localJson.version)"
-        $diff = git -C $local status --porcelain
-        if ($vpsData -and $vpsData.$k) {
-            $vpsVer = $vpsData.$k.version
-            if ($localVer -eq $vpsVer -and (-not $Bump) -and $diff) {
-                Write-Host "`n[SOP GUARD BLOCKED] Terdeteksi modifikasi kode pada '$($p.Name)', namun versi lokal ($localVer) sama dengan versi aktif di VPS ($vpsVer) tanpa parameter -Bump!" -ForegroundColor Red
-                Write-Host "SOP Sangsakala (Aturan Emas #1): AI/Developer WAJIB menaikkan versi (BUMP) untuk setiap perubahan kode." -ForegroundColor Yellow
-                Write-Host "Gunakan parameter: .\deploy.ps1 $k `"$Message`" -Bump patch (atau minor)" -ForegroundColor Cyan
-                exit 1
-            }
+    $deployedApps += @{ Key = $appKey; App = $app; Version = $newVersion }
+}
+
+# Step 2: Git commit & tag (satu commit untuk semua app yang dideploy)
+Write-Step "2" "Git add & commit..."
+Push-Location $MONOREPO_ROOT
+
+git add .
+if ($LASTEXITCODE -ne 0) { Write-Fail "git add gagal"; exit 1 }
+
+$commitMsg = $Message
+git commit -m $commitMsg 2>&1
+if ($LASTEXITCODE -ne 0) {
+    Write-Host "[INFO] Tidak ada perubahan untuk di-commit (mungkin sudah up-to-date)" -ForegroundColor DarkGray
+}
+
+# Git scoped tags per app
+foreach ($entry in $deployedApps) {
+    if ($Bump -and $entry.Version) {
+        $tagName = "$($entry.Key)@$($entry.Version)"
+        git tag $tagName 2>&1
+        if ($LASTEXITCODE -eq 0) {
+            Write-OK "Tagged: $tagName"
+        } else {
+            Write-Host "[WARN] Tag $tagName sudah ada atau gagal" -ForegroundColor DarkYellow
         }
     }
 }
-Write-Host "[PRE-FLIGHT] Seluruh target lolos verifikasi sinkronisasi.`n" -ForegroundColor Green
 
-# 1. GIT ADD, COMMIT, PUSH LOKAL
+# Step 3: Push ke GitHub
 if (-not $SkipPush) {
-    Write-Host "`n[GIT PUSH] Memproses repositori lokal..." -ForegroundColor Cyan
-    foreach ($k in $TargetsToDeploy) {
-        $p = $Projects[$k]
-        $local = $p.LocalPath
-        $branch = $p.Branch
-        Write-Host "-> [$($p.Name)] Branch: $branch" -ForegroundColor Magenta
+    Write-Step "3" "Push ke GitHub..."
+    git push origin main 2>&1
+    if ($LASTEXITCODE -ne 0) { Write-Fail "git push gagal"; Pop-Location; exit 1 }
 
-        $diff = git -C $local status --porcelain
-        if ($diff) {
-            Write-Host "   Staging & committing perubahan source code..." -ForegroundColor Gray
-            git -C $local add -A
-            git -C $local commit -m "$Message"
+    if ($Bump) {
+        git push origin --tags 2>&1
+        Write-OK "Tags pushed"
+    }
+    Write-OK "Push ke GitHub berhasil"
+} else {
+    Write-Host "[INFO] SkipPush aktif, tidak push ke GitHub" -ForegroundColor DarkGray
+}
+
+Pop-Location
+
+# Step 4: VPS Deploy per app
+if (-not $SkipPush) {
+    foreach ($entry in $deployedApps) {
+        $app     = $entry.App
+        $appKey  = $entry.Key
+        $version = $entry.Version
+
+        Write-Step "4" "VPS deploy: $appKey..."
+
+        if (-not $SSH_KEY) {
+            Write-Fail "SSH key tidak ditemukan, skip VPS deploy"
+            continue
         }
 
-        if ($Bump) {
-            Write-Host "   Bumping version ($Bump) & tagging..." -ForegroundColor Cyan
-            & "$PSScriptRoot\version.ps1" bump $k $Bump -Message $Message
+        $vpsCmd = @"
+cd $VPS_MONOREPO_PATH && \
+git pull origin main && \
+git fetch --tags && \
+bun install --frozen-lockfile && \
+$($app.BuildCmd) && \
+pm2 restart $($app.Pm2Name) --update-env
+"@
+        $vpsCmd = $vpsCmd -replace "`n", " "
+        $success = Invoke-Ssh -Command $vpsCmd
+        if ($success) {
+            Write-OK "VPS deploy $appKey selesai"
+        } else {
+            Write-Fail "VPS deploy $appKey gagal"
         }
-        Write-Host "   Pushing ke GitHub ($branch --tags)..." -ForegroundColor Gray
-        git -C $local push origin $branch --tags
+
+        # Step 5: Notifikasi WhatsApp
+        if (-not $SkipNotify) {
+            Send-WhatsAppNotification `
+                -AppName  $app.Name `
+                -Version  $version `
+                -CommitMsg $Message `
+                -VerificationText $Verification `
+                -DetailsText $Details `
+                -AppMeta  $app
+        }
     }
 } else {
-    Write-Host "[SKIP] Melewati git push lokal." -ForegroundColor Gray
+    Write-Host "[INFO] SkipPush aktif, skip VPS deploy & notifikasi" -ForegroundColor DarkGray
 }
 
-# 2. VPS SSH PULL, BUILD, & PM2 RESTART
-Write-Host "`n[VPS DEPLOY] Menjalankan perintah remote di $VPS_HOST..." -ForegroundColor Cyan
-
-$CmdList = [System.Collections.Generic.List[string]]::new()
-$RestartNames = [System.Collections.Generic.List[string]]::new()
-
-foreach ($k in $TargetsToDeploy) {
-    $p = $Projects[$k]
-    $branch = $p.Branch
-    $vpsPath = $p.VpsPath
-    $buildCmd = $p.BuildCmd
-
-    $c = "cd $vpsPath && git pull origin $branch && git fetch --tags && bun install"
-    # Zero-Downtime Safe Build: Backup .next/static lama sebelum build agar request CSS/JS yang sedang berjalan tidak 500/404
-    if ($p.IsFrontend) {
-        $c = "$c && [ -d .next/static ] && cp -rn .next/static .next/static_prev 2>/dev/null || true"
-    }
-    if ($buildCmd -ne "") {
-        $c = "$c && $buildCmd"
-    }
-    if ($p.IsFrontend) {
-        # Restore chunk lama berdampingan dengan chunk baru sehingga tidak ada tab browser yang broken CSS
-        $c = "$c && [ -d .next/static_prev ] && cp -rn .next/static_prev/* .next/static/ 2>/dev/null || true"
-    }
-    $CmdList.Add($c)
-    $RestartNames.Add($p.Pm2Name)
+Write-Header "Deploy Selesai"
+foreach ($entry in $deployedApps) {
+    Write-Host "  $($entry.Key) => v$($entry.Version)" -ForegroundColor Green
 }
-
-$RestartStr = $RestartNames -join " "
-# Restart proses PM2 agar build baru langsung aktif
-$RemoteFull = ($CmdList -join " ; ") + " ; pm2 restart $RestartStr ; pm2 status"
-
-Write-Host "Eksekusi: $RemoteFull`n" -ForegroundColor DarkGray
-Run-VpsCommand $RemoteFull
-
-Write-Host "`n[SUCCESS] Proses deploy selesai!" -ForegroundColor Green
-
-# 3. NOTIFIKASI WEBHOOK DEPLOY
-function Send-DeployNotification($Targets) {
-    if ($SkipNotify -or (-not $Targets) -or ($Targets.Count -eq 0)) {
-        return
-    }
-
-    $msgBlocks = [System.Collections.Generic.List[string]]::new()
-
-    foreach ($k in $Targets) {
-        $p = $Projects[$k]
-        $local = $p.LocalPath
-        $branch = $p.Branch
-        $repo = $p.Repo
-
-        $shortHash = ""
-        $fullHash = ""
-        $commitMsg = ""
-        $gitUser = "miqbalfr12"
-        $semVer = ""
-
-        $pkgPath = Join-Path $local "package.json"
-        if (Test-Path $pkgPath) {
-            try {
-                $pkgObj = Get-Content $pkgPath -Raw | ConvertFrom-Json
-                if ($pkgObj.version) { $semVer = "v$($pkgObj.version)" }
-            } catch {}
-        }
-
-        if (Test-Path $local) {
-            $shortHash = (& git -C $local rev-parse --short HEAD 2>$null)
-            $fullHash = (& git -C $local rev-parse HEAD 2>$null)
-            $commitMsg = ((& git -C $local log -1 --pretty=%s 2>$null) -replace "\r?\n", " ").Trim()
-            $u = (& git -C $local config user.name 2>$null)
-            if ($u) { $gitUser = $u }
-        }
-
-        $lines = [System.Collections.Generic.List[string]]::new()
-        $headVer = if ($semVer) { " ($semVer)" } else { "" }
-        $lines.Add("*_[$repo`:$branch$headVer]_* ``Deploy Berhasil``")
-        if ($semVer) {
-            $lines.Add("> *Version:* $semVer")
-        }
-        $lines.Add("> *Pusher:* $gitUser")
-        $lines.Add("> *Status:* Production Active (PM2: $($p.Pm2Name))")
-
-        if ($shortHash -and $commitMsg) {
-            $lines.Add("")
-            $lines.Add("*Commits:*")
-            $lines.Add("*[``$shortHash``]* ``$commitMsg``")
-            if ($fullHash) {
-                $lines.Add("> _Commit:_ https://github.com/$repo/commit/$fullHash")
-            }
-        }
-
-        if ($Details) {
-            $lines.Add("")
-            $lines.Add("*Ringkasan Perubahan:*")
-            foreach ($d in ($Details -split "\r?\n")) {
-                $t = $d.Trim()
-                if ($t) {
-                    if ($t -match "^[-*•]") { $lines.Add("> $t") } else { $lines.Add("> - $t") }
-                }
-            }
-        }
-
-        $lines.Add("")
-        $lines.Add("*Verifikasi & Uji Coba:*")
-        if ($Verification) {
-            foreach ($v in ($Verification -split "[\r\n;]+")) {
-                $t = $v.Trim()
-                if ($t) {
-                    if ($t -match "^[-*•]") { $lines.Add("> $t") } else { $lines.Add("> - $t") }
-                }
-            }
-        } else {
-            $lines.Add("> - Build bun dan dependensi terverifikasi sukses.")
-            $lines.Add("> - PM2 reload sukses dengan status online di VPS.")
-            $lines.Add("> - Seluruh service ekosistem terpantau aktif dan responsif.")
-        }
-
-        if ($p.IsFrontend) {
-            $lines.Add("")
-            $lines.Add("*Akses & Testing:*")
-            $lines.Add("> _Live URL:_ $($p.LiveUrl)")
-            if ($p.TestUrl) {
-                $lines.Add("> _Testing Link:_ $($p.TestUrl)")
-            }
-        } elseif ($p.TestUrl) {
-            $lines.Add("")
-            $lines.Add("*Akses & Testing:*")
-            $lines.Add("> _Endpoint:_ $($p.TestUrl)")
-        }
-
-        $msgBlocks.Add(($lines -join "`n"))
-    }
-
-    $rawMessage = $msgBlocks -join "`n`n---\n`n"
-    Post-WabotNotification $rawMessage
-}
-
-Send-DeployNotification $TargetsToDeploy

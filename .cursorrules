@@ -1,8 +1,16 @@
-# 🤖 SANGSAKALA — CURSOR & AI RULES
+# 🤖 SANGSAKALA — CURSOR & AI RULES (GEN-3 MONOREPO)
 
 Semua agen AI di workspace Sangsakala WAJIB mematuhi Standar Operasional Baku di AGENTS.md:
 
-1. WAJIB BUMP VERSI: Setiap perbaikan atau penambahan kode WAJIB menaikkan versi (SemVer 2.0.0 di package.json) dan memperbarui CHANGELOG.md. Dilarang membiarkan versi stagnan!
-2. DILARANG DEPLOY MANUAL: Dilarang keras SSH manual ke VPS, git pull manual di server, atau rsync manual. Semua deployment WAJIB via `.\deploy.ps1 [target] -Bump [patch|minor] -Verification "..."`.
-3. WAJIB CHANGELOG DI AKHIR: Setiap kali memodifikasi kode, respon WAJIB diakhiri dengan `## 📝 Changelog` lengkap dengan clickable links file:///... dan laporan verifikasi.
-4. INVARIAN FESPATI: Pertahankan hierarki poin mutlak (+) Inner Bullseye bernilai 6 poin dan tie-breaker nomor wahid. Isolasi multi-event wajib dijaga. Dilarang menghidupkan kembali Google Sheets / GAS.
+1. WAJIB BUMP VERSI MANDIRI (INDEPENDENT SEMVER): Setiap perbaikan atau penambahan kode WAJIB menaikkan versi package terkait (apps/* atau packages/*) dan memperbarui CHANGELOG.md miliknya sendiri. Format Git Tag scoped: `app@3.0.x` atau `package@1.0.x`. Dilarang membiarkan versi stagnan!
+2. DILARANG DEPLOY MANUAL: Dilarang keras SSH manual ke VPS, git pull manual di server, atau rsync manual. Semua deployment WAJIB via `scripts/local/deploy.ps1 [target] -Bump [patch|minor] -Verification "..."`.
+3. WAJIB CHANGELOG DI AKHIR: Setiap kali memodifikasi kode, respon WAJIB diakhiri dengan `## 📝 Changelog` lengkap dengan clickable links file:///... dan laporan verifikasi teruji.
+4. INVARIAN SKORING POLIMORFIK (7 TARGET FACES): Wajib mematuhi hierarki tie-breaker adaptif sesuai profil target_face_type:
+   - RING_6 (FESPATI Standar): Total Poin -> Jml (+) [6 poin] -> Jml 6 -> Jml 5 -> Shootoff
+   - RING_5 (Tradisional): Total Poin -> Jml (+) [5 poin] -> Jml 5 -> Jml 4 -> Shootoff
+   - MEGA_MENDUNG (10 Poin): Total Poin -> Jml 10 -> Jml 9 -> Jml 8 -> ... -> Shootoff
+   - BANDULAN (0..2): Total Poin -> Jml 2 (Merah) -> Jml 1 (Putih) -> Shootoff
+   - RING_PUTA (1..2): Total Poin -> Jml 2 -> Jml 1 -> Shootoff
+   - PUTA (Statis): Total Hit (Jml 1) -> Shootoff
+   - ZHAMBY (Horseback Archery / Atu): Total Hit (Jml 1) -> Shootoff
+   Seluruh kalkulasi skor wajib mengacu ke @sangsakala/fespati-engine. Isolasi multi-event wajib dijaga. Dilarang menghidupkan kembali Google Sheets / GAS.
