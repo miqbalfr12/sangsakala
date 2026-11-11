@@ -1,5 +1,10 @@
 # Changelog — @sangsakala/fespati-engine
 
+## 1.0.1 (2026-11-11)
+
+### Fixed
+- **Polimorfisme Inner Ten Shootoff**: Evaluasi nilai tembakan '+' dan 'X' pada `evaluateAduanShootoff` dan `resolveTiedGroupRankings` kini terikat secara dinamis ke strategi `targetFaceType` yang aktif (misal: '+' bernilai 5 pada `RING_5`, bernilai 10 pada `MEGA_MENDUNG`, dan bernilai 6 pada `RING_6`), menghilangkan hardcode nilai 6.
+
 ## 1.0.0 (2026-11-11)
 
 ### Features

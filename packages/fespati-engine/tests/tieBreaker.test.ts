@@ -36,11 +36,43 @@ describe("Tie-Breaker Module", () => {
     it("menentukan Atlet B menang jika skor tembakan lebih tinggi", () => {
       const res = evaluateAduanShootoff({
         scoreA: "4",
-        scoreB: "+", // '+' bernilai 6
+        scoreB: "+", // '+' bernilai 6 pada default RING_6
       });
       expect(res.winner).toBe("B");
       expect(res.isClosestWin).toBe(false);
       expect(res.scoreB).toBe(6);
+    });
+
+    it("mengevaluasi '+' secara polimorfik sesuai jenis target face (Temuan Kang Iqbal)", () => {
+      // Pada RING_5: '+' bernilai 5 poin, sehingga '+' vs 5 adalah SERI (5-5)
+      const resRing5Tied = evaluateAduanShootoff({
+        scoreA: "+",
+        scoreB: "5",
+        targetFaceType: "RING_5",
+      });
+      expect(resRing5Tied.winner).toBe("TIED");
+      expect(resRing5Tied.scoreA).toBe(5);
+      expect(resRing5Tied.scoreB).toBe(5);
+
+      // Pada RING_6: '+' bernilai 6 poin, sehingga '+' mengalahkan 5 (6 vs 5)
+      const resRing6 = evaluateAduanShootoff({
+        scoreA: "+",
+        scoreB: "5",
+        targetFaceType: "RING_6",
+      });
+      expect(resRing6.winner).toBe("A");
+      expect(resRing6.scoreA).toBe(6);
+      expect(resRing6.scoreB).toBe(5);
+
+      // Pada MEGA_MENDUNG: '+' bernilai 10 poin, sehingga mengalahkan 9
+      const resMega = evaluateAduanShootoff({
+        scoreA: "+",
+        scoreB: "9",
+        targetFaceType: "MEGA_MENDUNG",
+      });
+      expect(resMega.winner).toBe("A");
+      expect(resMega.scoreA).toBe(10);
+      expect(resMega.scoreB).toBe(9);
     });
 
     it("memecah seri menggunakan panah terdekat (shootoffClosest) jika skor identik", () => {
@@ -135,6 +167,21 @@ describe("Tie-Breaker Module", () => {
       const result = resolveTiedGroupRankings(1, items);
       expect(result.hasRemainingTie).toBe(true);
       expect(result.unresolvedParticipantIds).toEqual(["p1", "p2"]);
+    });
+
+    it("mengonversi skor '+' sesuai targetFaceType pada penyelesaian grup seri multi-peserta", () => {
+      // Pada RING_5: '+' bernilai 5, sehingga unggul atas 4
+      const items = [
+        { participantId: "p1", shootoffScore: "4" },
+        { participantId: "p2", shootoffScore: "+" },
+      ];
+
+      const result = resolveTiedGroupRankings(1, items, "RING_5");
+      expect(result.hasRemainingTie).toBe(false);
+      expect(result.resolvedRankings[0]?.participantId).toBe("p2");
+      expect(result.resolvedRankings[0]?.rank).toBe(1);
+      expect(result.resolvedRankings[1]?.participantId).toBe("p1");
+      expect(result.resolvedRankings[1]?.rank).toBe(2);
     });
   });
 

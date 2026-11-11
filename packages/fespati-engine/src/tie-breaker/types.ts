@@ -1,4 +1,4 @@
-import { ScoreMetrics } from "../target-faces/types";
+import { ScoreMetrics, TargetFaceType } from "../target-faces/types";
 
 export interface ParticipantScoreRecord {
   participantId: string;
@@ -17,6 +17,7 @@ export interface ShootoffAduanInput {
   scoreA: string | number;
   scoreB: string | number;
   shootoffClosest?: "A" | "B" | null;
+  targetFaceType?: TargetFaceType | string | null;
 }
 
 export interface ShootoffAduanResult {

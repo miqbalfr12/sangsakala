@@ -1,3 +1,5 @@
+import { targetFaceRegistry } from "../target-faces/registry";
+import { TargetFaceType } from "../target-faces/types";
 import {
   MultiParticipantShootoffInput,
   MultiParticipantShootoffResult,
@@ -6,20 +8,32 @@ import {
   ShootoffAduanResult,
 } from "./types";
 
-function parseNumericShootoff(raw: string | number): number {
+/**
+ * Parsing nilai tembakan shoot-off secara dinamis sesuai strategi target face.
+ * Inner ten ('+' atau 'X') otomatis bernilai:
+ * - 6 poin pada RING_6
+ * - 5 poin pada RING_5
+ * - 10 poin pada MEGA_MENDUNG
+ * - 2 poin pada BANDULAN (jika diinput kepala)
+ */
+export function parseNumericShootoff(
+  raw: string | number,
+  targetFaceType?: TargetFaceType | string | null
+): number {
   if (typeof raw === "number") return raw;
-  const s = String(raw ?? "").trim().toUpperCase();
-  if (s === "+" || s === "X") return 6; // Inner ten standar bernilai 6 poin
-  const n = parseInt(s, 10);
-  return isNaN(n) ? 0 : n;
+  const s = String(raw ?? "").trim();
+  if (!s) return 0;
+  const strategy = targetFaceRegistry.get(targetFaceType);
+  const arrow = strategy.parseArrow(s);
+  return arrow.val;
 }
 
 /**
  * Evaluasi Shootoff Babak Aduan (Head-to-Head 1-on-1: Atlet A vs Atlet B)
  */
 export function evaluateAduanShootoff(input: ShootoffAduanInput): ShootoffAduanResult {
-  const numA = parseNumericShootoff(input.scoreA);
-  const numB = parseNumericShootoff(input.scoreB);
+  const numA = parseNumericShootoff(input.scoreA, input.targetFaceType);
+  const numB = parseNumericShootoff(input.scoreB, input.targetFaceType);
 
   // Jika nilai skor berbeda, pemenang mutlak dari skor tertinggi
   if (numA > numB) {
@@ -82,12 +96,13 @@ export function evaluateAduanShootoff(input: ShootoffAduanInput): ShootoffAduanR
  */
 export function resolveTiedGroupRankings(
   startRank: number,
-  items: MultiParticipantShootoffInput[]
+  items: MultiParticipantShootoffInput[],
+  targetFaceType?: TargetFaceType | string | null
 ): MultiParticipantShootoffResult {
-  // Parsing nilai numerik untuk perbandingan
+  // Parsing nilai numerik untuk perbandingan sesuai target face aktif
   const mapped = items.map((item) => ({
     ...item,
-    parsedScore: parseNumericShootoff(item.shootoffScore),
+    parsedScore: parseNumericShootoff(item.shootoffScore, targetFaceType),
     isClosest: !!item.isClosest,
   }));
 
