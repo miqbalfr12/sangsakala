@@ -1,7 +1,7 @@
 # 🤖 SANGSAKALA — CLAUDE / AI AGENT DIRECTIVES
 
 > 🚨 **MANDATORY INSTRUCTION**:  
-> Semua aturan operasional baku untuk AI Assistant di repositori ini telah didefinisikan secara resmi dan mengikat di file **[`AGENTS.md`](file:///d:/Baelz/Unduhan/Fespati%20Stuff/Sangsakala/AGENTS.md)**.
+> Semua aturan operasional baku untuk AI Assistant di repositori ini telah didefinisikan secara resmi dan mengikat di file **[`AGENTS.md`](./AGENTS.md)**.
 > AI WAJIB membaca dan mematuhi seluruh direktif di dalam `AGENTS.md` tanpa pengecualian!
 
 ---

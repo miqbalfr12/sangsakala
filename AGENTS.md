@@ -181,4 +181,4 @@ Sebelum mengirim respons ke pengguna, Agen AI wajib memverifikasi secara mandiri
 - [ ] Apakah deployment dijalankan via `.\deploy.ps1` (bukan manual SSH / git pull manual di server)?
 - [ ] Apakah notifikasi WhatsApp terkirim ke WAG DEPLOY NOTIFICATION dengan format zero-emoji dan parameter `-Verification` nyata?
 - [ ] Apakah format `## 📝 Changelog` dengan clickable links (`file:///...`) sudah ada di akhir pesan?
-- [ ] Apakah seluruh aturan FESPATI (5 target face tie-breaker), isolasi multi-event, dan status zero-GAS tetap terjaga 100%?
+- [ ] Apakah seluruh aturan FESPATI & HBA (7 target face tie-breaker: RING_6, RING_5, MEGA_MENDUNG, BANDULAN, RING_PUTA, PUTA, ZHAMBY), isolasi multi-event, dan status zero-GAS tetap terjaga 100%?

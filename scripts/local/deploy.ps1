@@ -166,8 +166,8 @@ $Apps = [ordered]@{
         Pm2Name    = "sangsakala-socket"
         BuildCmd   = "bun run turbo run build --filter=@sangsakala/socket"
         IsFrontend = $false
-        LiveUrl    = "wss://api.sangsakala.com"
-        TestUrl    = "https://api.sangsakala.com/health"
+        LiveUrl    = "wss://socket.sangsakala.com"
+        TestUrl    = "https://socket.sangsakala.com"
         Port       = 3002
     }
     "finance" = @{
