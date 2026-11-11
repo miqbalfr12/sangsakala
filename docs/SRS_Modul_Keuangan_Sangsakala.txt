@@ -1,0 +1,356 @@
+
+SOFTWARE REQUIREMENT SPECIFICATION (SRS)MODUL KEUANGAN SANGSAKALAEvent Financial Management & Control System
+Versi 1.0 – Draft Requirement untuk Tim IT/Programmer
+Dokumen ini mendefinisikan KEBUTUHAN SISTEM, bukan keputusan teknologi implementasi.
+1. TUJUAN
+Modul Keuangan Sangsakala adalah modul pengelolaan keuangan yang dapat digunakan oleh berbagai organisasi/penyelenggara untuk berbagai event. Sistem bukan pemegang uang dan bukan pihak yang menentukan penggunaan dana. Sangsakala menyediakan proses, kontrol, pencatatan, bukti transaksi, otorisasi, dan laporan.
+Satu sistem dapat melayani banyak organisasi/penyelenggara.
+Setiap organisasi dapat memiliki banyak event.
+Data keuangan antar organisasi dan antar event harus terisolasi.
+Rekening bank/payment account adalah milik pihak penerima dana yang sah; Sangsakala hanya mencatat/mengintegrasikan transaksi.
+Sistem harus sederhana untuk digunakan, tetapi kuat dalam kontrol dan audit.
+2. PRINSIP KEAMANAN UTAMA
+NO APPROVAL, NO PAYMENT – tidak ada pengeluaran yang dapat diproses sebelum disetujui pihak berwenang.
+PENGAJU ≠ APPROVER ≠ PEMBAYAR – satu user tidak boleh melakukan seluruh rangkaian pada transaksi yang sama.
+Bendahara tidak otomatis menjadi approver. Approver ditunjuk dan dikonfigurasi oleh penyelenggara.
+Transaksi yang sudah diposting/dibayar tidak boleh dihapus. Koreksi dilakukan melalui reversal/adjustment dengan jejak audit.
+Nominal yang dibayar tidak boleh melebihi nominal yang disetujui.
+Setiap pengeluaran wajib memiliki dokumen/bukti sesuai jenis transaksi.
+Semua tindakan penting harus tercatat dalam audit trail.
+Saldo sistem harus dapat direkonsiliasi dengan rekening bank.
+3. STRUKTUR MULTI-TENANT
+Struktur data konseptual:
+PLATFORM SANGSAKALA → ORGANISASI → EVENT → TRANSAKSI KEUANGAN
+Satu user dapat memiliki role berbeda pada organisasi/event yang berbeda.
+Semua data transaksi wajib memiliki Organization ID dan Event ID.
+User dari Organisasi A tidak boleh melihat data Organisasi B.
+Data satu event tidak boleh masuk ke laporan event lain.
+4. ROLE & HAK AKSES
+Role
+Melihat
+Membuat/Mengubah
+Otoritas
+Ketua/Pihak Berwenang
+Semua data keuangan event sesuai hak akses
+Catatan approval; dapat meminta revisi
+APPROVE / REJECT / REQUEST REVISION
+Bendahara
+Pemasukan, pengeluaran siap bayar, pembayaran, laporan sesuai hak akses
+Input/verifikasi pemasukan, pembayaran, bukti, rekonsiliasi
+PAY; tidak boleh menyetujui pengajuan yang sama
+Pengaju/Koordinator
+Pengajuan miliknya
+CREATE/SUBMIT; revisi jika diminta
+Tidak dapat APPROVE/PAY
+Auditor/Viewer
+Read-only laporan, transaksi, dokumen, audit trail
+Tidak
+Tidak ada
+Admin Organisasi
+Konfigurasi organisasi, user, role, event sesuai kewenangan
+Master data & konfigurasi
+Tidak otomatis APPROVE/PAY
+5. KONFIGURASI APPROVAL
+Sistem harus memungkinkan setiap organisasi/event menentukan siapa Approver-nya. Untuk model dasar Sangsakala yang diinginkan: seluruh approval pengeluaran berada pada Ketua/Pihak Berwenang yang ditunjuk. Bendahara hanya membayar setelah status APPROVED.
+Approver dapat ditetapkan per event.
+Approver dapat diganti melalui konfigurasi resmi; perubahan harus masuk audit trail.
+Tidak boleh self-approval.
+Jika Approver tidak tersedia, pengalihan kewenangan harus dicatat dan mengikuti konfigurasi resmi.
+Sistem dapat mendukung multi-approval di masa depan, tetapi versi awal tidak perlu dibuat rumit.
+6. MASTER DATA
+Organisasi/penyelenggara
+Event
+User & role
+Rekening/payment account
+Kategori pemasukan
+Kategori pengeluaran
+Chart of Accounts (akun jurnal)
+Budget/pos anggaran
+Vendor
+Sponsor
+Peserta
+Metode pembayaran
+Jenis fee
+Dokumen pendukung
+7. MODUL PEMASUKAN
+7.1 Sumber pemasukan
+Pendaftaran peserta
+Sponsorship
+Donasi/dukungan
+Penjualan/merchandise
+Pendapatan layanan
+Pendapatan lain
+7.2 Data transaksi pemasukan
+Nomor transaksi otomatis
+Organization ID & Event ID
+Tanggal/waktu
+Sumber dana
+Kategori
+Nominal
+Metode pembayaran
+Rekening/payment account
+Referensi pembayaran
+Bukti pembayaran bila manual
+Status verifikasi
+User dan timestamp
+7.3 Status
+DRAFT → SUBMITTED/PENDING → VERIFIED → POSTED. Untuk transaksi gagal: REJECTED/CANCELLED sesuai kondisi, tanpa menghapus histori.
+8. VALIDASI PENDAFTAR & PEMBAYARAN
+Sangsakala harus mendukung dua mode: manual dan terintegrasi payment gateway/bank.
+Mode manual: peserta membayar ke rekening resmi penyelenggara, upload bukti; Bendahara memeriksa mutasi rekening dan memverifikasi.
+Mode terintegrasi: payment gateway/VA mengirim status pembayaran; sistem mencocokkan invoice/payment reference dan mengubah status peserta menjadi PAID secara otomatis setelah konfirmasi valid.
+Screenshot/bukti transfer manual hanya bukti pendukung; sumber utama validasi adalah transaksi pada rekening/payment provider.
+Payment account harus dapat dikonfigurasi per event dan menampilkan nama pemilik rekening/payment provider secara jelas.
+Jangan mengharuskan Sangsakala menjadi pemilik rekening. Sangsakala adalah sistem pencatatan/integrasi.
+9. MODUL PENGELUARAN
+9.1 Pengajuan
+Nomor pengajuan otomatis
+Event
+Pengaju
+Tanggal
+Kategori/pos budget
+Uraian kebutuhan
+Vendor/penerima
+Nominal
+Tanggal kebutuhan
+Rekening tujuan
+Invoice/quotation/dokumen pendukung
+Catatan
+9.2 Status
+DRAFT → SUBMITTED → VERIFIED → WAITING APPROVAL → APPROVED / REJECTED / REVISION REQUIRED → READY TO PAY → PAID → POSTED → COMPLETED.
+10. WORKFLOW PENGELUARAN
+Pengaju membuat pengajuan.
+Pengaju submit.
+Admin/keuangan memeriksa kelengkapan.
+Jika lengkap, status WAITING APPROVAL.
+Ketua/Pihak Berwenang membuka detail dan memilih APPROVE, REJECT, atau REQUEST REVISION.
+Jika APPROVED, sistem mengunci nominal dan detail pembayaran serta membuat status READY TO PAY.
+Bendahara hanya melihat transaksi READY TO PAY untuk diproses.
+Bendahara membayar melalui rekening resmi.
+Bendahara memasukkan referensi pembayaran dan mengunggah bukti transfer.
+Sistem mencatat PAID dan membuat/menyiapkan jurnal.
+Transaksi menjadi POSTED/COMPLETED.
+11. MODUL PENGADAAN
+Pengadaan merupakan jenis pengeluaran yang membutuhkan data barang/jasa dan vendor.
+Request pengadaan
+Spesifikasi
+Jumlah
+Estimasi harga
+Vendor/quotation
+Budget check
+Approval
+Purchase/order (opsional sesuai versi)
+Bukti barang/jasa diterima
+Pembayaran
+Jurnal
+Jika nilai pengadaan melebihi budget, sistem memberi peringatan OVER BUDGET. Pengajuan tidak boleh diam-diam mengubah budget; perubahan budget harus memiliki otorisasi dan audit trail.
+12. MODUL PENGAJUAN FEE
+Nama penerima
+Peran/jabatan
+Event
+Jenis fee
+Dasar pembayaran
+Nominal
+Tanggal/periode
+Rekening penerima
+Dokumen/tanda terima
+Status approval dan pembayaran
+Alur: Pengajuan → Verifikasi → Approval Ketua/Pihak Berwenang → Ready to Pay → Pembayaran Bendahara → Bukti → Jurnal.
+13. BUDGET CONTROL
+Setiap event memiliki budget.
+Setiap pengajuan pengeluaran harus dikaitkan dengan pos budget.
+Dashboard menampilkan Budget, Committed/Approved, Paid/Actual, dan Remaining.
+Sistem memberikan warning saat pengajuan melebihi sisa budget.
+Perubahan budget harus memiliki user, waktu, alasan, nilai sebelum dan sesudah.
+14. JURNAL KEUANGAN
+Jurnal adalah catatan akuntansi sistem. Transaksi yang telah diposting tidak dihapus.
+Jurnal pemasukan: debit rekening/kas, kredit akun pendapatan sesuai konfigurasi.
+Jurnal pengeluaran: debit akun beban/aset, kredit rekening/kas sesuai konfigurasi.
+Nomor jurnal otomatis dan unik.
+Setiap jurnal memiliki referensi ke transaksi sumber.
+Koreksi menggunakan REVERSAL/ADJUSTMENT, bukan delete.
+Export jurnal ke Excel/PDF.
+15. REKONSILIASI BANK
+Bendahara dapat mencatat saldo bank dan/atau mengimpor mutasi sesuai kemampuan integrasi.
+Sistem mencocokkan transaksi sistem dengan transaksi bank berdasarkan reference, nominal, tanggal, dan parameter lain.
+Transaksi yang belum cocok diberi status UNMATCHED.
+Selisih saldo ditampilkan jelas.
+Rekonsiliasi yang sudah ditutup tidak boleh diubah tanpa proses koreksi dan audit trail.
+16. AUDIT TRAIL
+Audit trail wajib immutable bagi user biasa. Minimal mencatat:
+Login/logout penting dan perubahan keamanan
+Create, edit, submit, verify, approve, reject, pay, post, reverse
+User
+Tanggal dan waktu
+IP/device/session jika tersedia dan sesuai kebijakan privasi
+Nilai sebelum dan sesudah untuk perubahan
+Alasan perubahan/reversal
+17. ATURAN ANTI-FRAUD
+Tidak ada payment jika approval belum lengkap.
+Tidak boleh self-approval.
+Payment amount > approved amount = BLOCK.
+Payment ke rekening tujuan yang berbeda dari rekening yang disetujui = BLOCK atau wajib approval ulang.
+Transaksi posted/paid tidak dapat dihapus.
+Nomor invoice/referensi yang sama untuk vendor dan nominal yang sama harus diberi warning duplicate.
+Dokumen bukti pembayaran wajib untuk status PAID.
+Perubahan role/approver wajib audit trail.
+User yang dinonaktifkan tidak boleh membuat transaksi baru.
+Setiap event harus memiliki payment account/rekening penerimaan yang ditetapkan.
+18. DASHBOARD KETUA / APPROVER
+Saldo/rekening event
+Total pemasukan
+Total pengeluaran
+Saldo berjalan
+Budget vs actual
+Pengajuan menunggu approval
+Nilai pengajuan pending
+Fee belum dibayar
+Pengadaan berjalan
+Transaksi bermasalah/unmatched
+Notifikasi pengajuan baru
+Akses ke detail, dokumen, histori, dan audit trail
+19. DASHBOARD BENDAHARA
+Pemasukan menunggu verifikasi
+Daftar READY TO PAY
+Pembayaran hari ini
+Bukti pembayaran yang belum lengkap
+Rekonsiliasi bank
+Saldo rekening
+Jurnal
+Laporan pemasukan/pengeluaran
+20. VISIBILITAS DATA
+Data
+Ketua/Approver
+Bendahara
+Pengaju
+Auditor
+Saldo & laporan event
+Full
+Sesuai event
+Tidak
+Read-only
+Semua pengajuan
+Full
+Ready to Pay + sesuai hak akses
+Milik sendiri
+Read-only
+Detail transaksi
+Full
+Full sesuai event
+Milik sendiri
+Read-only
+Approval
+Create decision
+View only
+View status
+Read-only
+Pembayaran
+View
+Execute
+No
+Read-only
+Audit trail
+Full
+Sesuai event
+Aktivitas sendiri
+Full read-only
+21. NOTIFIKASI
+Pengajuan baru → Approver
+Revisi diminta → Pengaju
+Disetujui → Bendahara + Pengaju
+Ditolak → Pengaju
+Pembayaran selesai → Pengaju/Approver sesuai konfigurasi
+Transaksi unmatched/selisih → Bendahara + Approver
+Over budget → Approver + Bendahara
+22. NOMOR DOKUMEN
+Sistem membuat nomor unik dan berurutan per organisasi/event, misalnya:
+INC-IHC-2026-00001 (pemasukan)
+EXP-IHC-2026-00001 (pengeluaran)
+REQ-IHC-2026-00001 (pengajuan)
+FEE-IHC-2026-00001 (fee)
+JRN-IHC-2026-00001 (jurnal)
+Format nomor harus configurable. Nomor transaksi yang sudah terbit tidak boleh dipakai ulang.
+23. LAPORAN
+Rekap pemasukan
+Rekap pengeluaran
+Cash flow
+Jurnal
+Budget vs actual
+Daftar pengadaan
+Daftar fee
+Rekap sponsor
+Rekap pendaftaran
+Rekonsiliasi bank
+Daftar transaksi unmatched
+Audit trail
+Laporan akhir event
+Output minimal: PDF dan Excel.
+24. KEAMANAN TEKNIS MINIMAL
+Role-Based Access Control (RBAC).
+HTTPS/TLS.
+Password hashing yang aman; jangan menyimpan password plaintext.
+2FA/MFA wajib atau sangat disarankan untuk Ketua/Approver dan Bendahara.
+Session timeout dan revoke session.
+Backup database otomatis dan diuji pemulihannya.
+Dokumen bukti disimpan dengan access control; URL file tidak boleh dapat diakses publik tanpa otorisasi.
+Database transaction/locking untuk mencegah double payment.
+Validasi server-side untuk semua aturan approval dan payment; jangan hanya mengandalkan UI.
+Audit log disimpan terpisah/append-only bila memungkinkan.
+Least privilege untuk database dan service account.
+25. PAYMENT GATEWAY / XENDIT
+Sistem harus menggunakan arsitektur payment provider yang dapat diganti (provider-agnostic). Xendit merupakan salah satu provider, tetapi sistem tidak boleh bergantung hanya pada Xendit.
+Jika provider belum aktif/terverifikasi, gunakan MODE MANUAL.
+Mode manual: rekening resmi + bukti transfer + verifikasi Bendahara.
+Saat provider aktif, aktifkan MODE TERINTEGRASI tanpa mengubah workflow keuangan inti.
+Gunakan webhook/status callback dari provider bila tersedia; verifikasi signature sesuai dokumentasi provider.
+Jangan menganggap halaman redirect pengguna sebagai bukti pembayaran final.
+Payment reference harus unik dan dapat ditelusuri ke peserta/invoice/event.
+26. Skenario UTAMA – PENDAFTARAN
+Peserta membuat pendaftaran.
+Sistem membuat invoice/payment reference.
+Peserta membayar ke payment account resmi.
+Sistem menerima konfirmasi atau Bendahara memverifikasi secara manual.
+Status pembayaran menjadi PAID/VERIFIED.
+Status peserta menjadi TERDAFTAR/LUNAS.
+E-ticket dapat diaktifkan sesuai aturan event.
+Transaksi pemasukan masuk jurnal/laporan.
+27. Skenario UTAMA – PENGELUARAN
+Koordinator mengajukan Rp8.000.000 untuk sound system.
+Sistem mengecek budget.
+Pengajuan diverifikasi.
+Ketua/Pihak Berwenang menerima notifikasi.
+Ketua klik APPROVE.
+Nominal Rp8.000.000 terkunci.
+Bendahara melihat READY TO PAY.
+Bendahara membayar Rp8.000.000.
+Bukti transfer diunggah.
+Sistem mencatat PAID dan POSTED.
+Audit trail menyimpan seluruh proses.
+28. ACCEPTANCE CRITERIA – WAJIB LULUS
+Pengajuan tanpa approval tidak dapat dibayar.
+Pengaju tidak dapat approve pengajuannya sendiri.
+Bendahara tidak dapat mengubah keputusan approval.
+Bendahara tidak dapat membayar lebih besar dari nominal approved.
+Transaksi paid/posted tidak dapat dihapus.
+Semua approval dan payment menghasilkan audit trail.
+Perubahan nominal setelah approval harus membuat proses approval ulang.
+Saldo dan laporan event tidak bercampur dengan event/organisasi lain.
+Jika payment gateway mati/belum aktif, mode manual tetap dapat berjalan.
+Rekonsiliasi dapat menunjukkan transaksi yang belum cocok.
+Dokumen bukti dapat ditelusuri dari laporan sampai transaksi sumber.
+Admin tidak otomatis memiliki hak payment/approval kecuali secara eksplisit diberikan.
+29. BATASAN VERSI AWAL (AGAR SEDERHANA)
+Untuk versi awal, jangan membuat sistem terlalu kompleks. Prioritaskan:
+Single approver configurable per event.
+Three operational roles utama: Pengaju, Approver/Ketua, Bendahara.
+Manual payment + struktur siap payment gateway.
+Budget control dasar.
+Pengadaan dan fee sebagai jenis pengeluaran.
+Jurnal dan audit trail.
+Rekonsiliasi sederhana.
+Dashboard dan laporan.
+Multi-level approval, purchase order kompleks, accounting full-suite, dan integrasi bank langsung dapat menjadi fase berikutnya.
+30. KALIMAT KUNCI UNTUK PROGRAMMER
+“SANGSAKALA TIDAK MEMEGANG UANG. SANGSAKALA MENGENDALIKAN PROSES, OTORISASI, PENCATATAN, DAN AUDIT TRAIL.”“TIDAK ADA APPROVAL, TIDAK ADA PAYMENT. TIDAK ADA TRANSAKSI YANG BOLEH HILANG SETELAH TERCATAT.”
+31. CATATAN IMPLEMENTASI
+Dokumen ini adalah baseline requirement. Programmer/technical lead dapat memilih framework, database, cloud, API, dan arsitektur implementasi yang sesuai, selama seluruh business rule, hak akses, audit trail, dan acceptance criteria di atas terpenuhi. Jika ada kebutuhan teknis yang mengubah perilaku bisnis, programmer wajib meminta keputusan/konfirmasi pemilik produk sebelum implementasi.

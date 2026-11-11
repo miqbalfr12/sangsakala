@@ -1,0 +1,23 @@
+# Security & Secret Keys (CRITICAL)
+sangsakala.pem
+*.pem
+*.key
+.env*
+!.env.example
+
+# Production Database Dumps & Backups (PII Data Protection)
+db_backups/
+*.dump
+*.sql
+
+# Runtime & Build Artifacts
+logs/
+*.log
+.last_notified_log_size
+.next/
+dist/
+node_modules/
+.turbo/
+
+# Permanently Archived Legacy Systems (Zero-GAS)
+archive/

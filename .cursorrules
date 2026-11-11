@@ -1,0 +1,8 @@
+# 🤖 SANGSAKALA — CURSOR & AI RULES
+
+Semua agen AI di workspace Sangsakala WAJIB mematuhi Standar Operasional Baku di AGENTS.md:
+
+1. WAJIB BUMP VERSI: Setiap perbaikan atau penambahan kode WAJIB menaikkan versi (SemVer 2.0.0 di package.json) dan memperbarui CHANGELOG.md. Dilarang membiarkan versi stagnan!
+2. DILARANG DEPLOY MANUAL: Dilarang keras SSH manual ke VPS, git pull manual di server, atau rsync manual. Semua deployment WAJIB via `.\deploy.ps1 [target] -Bump [patch|minor] -Verification "..."`.
+3. WAJIB CHANGELOG DI AKHIR: Setiap kali memodifikasi kode, respon WAJIB diakhiri dengan `## 📝 Changelog` lengkap dengan clickable links file:///... dan laporan verifikasi.
+4. INVARIAN FESPATI: Pertahankan hierarki poin mutlak (+) Inner Bullseye bernilai 6 poin dan tie-breaker nomor wahid. Isolasi multi-event wajib dijaga. Dilarang menghidupkan kembali Google Sheets / GAS.
